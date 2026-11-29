@@ -20,6 +20,8 @@ import {
 } from "../lib/api";
 import StudentMedicationsPage from "./StudentMedicationsPage";
 import { trainingCases } from "../lib/trainingcases";
+import { useNurseSimulation } from "../lib/useNurseSimulation";
+import ReferralsCasePage from "../components/ReferralsCasePage";
 
 const TABS = [
   "Overview",
@@ -195,6 +197,11 @@ export default function StudentCaseDetailPage({
     selectedCaseId;
 
   const [patient, setPatient] = useState(null);
+  const nurseSim = useNurseSimulation({
+    assignmentId: patient?.assignment_id,
+    patient,
+  });
+
   const [tab, setTab] = useState("Overview");
   const [collapsed, setCollapsed] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -457,6 +464,10 @@ export default function StudentCaseDetailPage({
       </div>
     );
   }
+  
+  const activeChiefComplaint = nurseSim.isSimulation
+    ? nurseSim.chiefComplaintField.value
+    : patient.chief_complaint;
 
   const encounter =
     patient.encounter_status ??
@@ -814,39 +825,53 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
               gap: 7,
             }}
           >
-            {TABS.map((item) => (
-              <button
-                key={item}
-                type="button"
-                className="patient-nav-button"
-                aria-current={
-                  tab === item ? "page" : undefined
-                }
-                title={item}
-                onClick={() => setTab(item)}
-                style={{
-                  width: "100%",
-                  padding: "11px 8px",
-                  textAlign: collapsed ? "center" : "left",
-                  border: `1px solid ${tab === item ? MINT : "#e5e9f0"
-                    }`,
-                  borderRadius: 9,
-                  background:
-                    tab === item ? MINT : "#f7f9fc",
-                  color:
-                    tab === item ? "#183b43" : "#53627b",
-                  fontWeight: tab === item ? 700 : 600,
-                  fontSize: 12,
-                  cursor: "pointer",
-                }}
-              >
-                {collapsed
-                  ? item[0]
-                  : item === "Notes"
-                    ? `Notes (${noteCount})`
-                    : item}
-              </button>
-            ))}
+            {TABS.map((item) => {
+              const isDisabledForNurseSim =
+                nurseSim.isNurseStep &&
+                ["Labs", "Notes"].includes(item);
+
+              return (
+                <button
+                  key={item}
+                  type="button"
+                  className="patient-nav-button"
+                  disabled={isDisabledForNurseSim}
+                  aria-current={
+                    tab === item ? "page" : undefined
+                  }
+                  title={
+                    isDisabledForNurseSim
+                      ? `${item} is outside the Nurse simulation step`
+                      : item
+                  }
+                  onClick={() => {
+                    if (!isDisabledForNurseSim) setTab(item);
+                  }}
+                  style={{
+                    width: "100%",
+                    padding: "11px 8px",
+                    textAlign: collapsed ? "center" : "left",
+                    border: `1px solid ${tab === item ? MINT : "#e5e9f0"
+                      }`,
+                    borderRadius: 9,
+                    background:
+                      tab === item ? MINT : "#f7f9fc",
+                    color:
+                      tab === item ? "#183b43" : "#53627b",
+                    fontWeight: tab === item ? 700 : 600,
+                    fontSize: 12,
+                    cursor: isDisabledForNurseSim ? "not-allowed" : "pointer",
+                    opacity: isDisabledForNurseSim ? 0.5 : 1,
+                  }}
+                >
+                  {collapsed
+                    ? item[0]
+                    : item === "Notes"
+                      ? `Notes (${noteCount})`
+                      : item}
+                </button>
+              );
+            })}
           </nav>
         </aside>
 
@@ -877,9 +902,12 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                 }}
               >
                 Chief Complaint
+                {nurseSim.isSimulation && nurseSim.chiefComplaintField.fromCase
+                  ? " · from case file"
+                  : ""}
               </p>
               <strong style={{ fontSize: 13 }}>
-                {display(patient.chief_complaint)}
+                {display(activeChiefComplaint)}
               </strong>
             </div>
 
@@ -897,12 +925,12 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                 {encounter}
               </span>
             </div>
-
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {ACTIONS[encounter] && (
               <button
                 type="button"
                 className="primary-button"
-                disabled={updating}
+                disabled={updating || (nurseSim.isSimulation && !nurseSim.canEdit)}
                 onClick={advanceStatus}
                 style={{
                   padding: "8px 12px",
@@ -915,8 +943,35 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                   : ACTIONS[encounter]}
               </button>
             )}
-          </section>
+            { nurseSim.canEditNurse && (
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={nurseSim.completingStep}
+                  onClick={nurseSim.completeNurseStep}
+                  style={{
+                    padding: "8px 12px",
+                    fontSize: 12,
+                    flexShrink: 0,
+                  }}
+                >
+                  {nurseSim.completingStep ? "Completing..." : "Complete Step"}
+                </button>
+              )}
+            </div>
 
+
+          </section>
+          {nurseSim.errorMessage && (
+            <p role="alert" style={{ color: "#d9534f", marginBottom: 12 }}>
+              {nurseSim.errorMessage}
+            </p>
+          )}
+          {nurseSim.statusMessage && (
+            <p role="status" style={{ color: "#2e7665", marginBottom: 12 }}>
+              {nurseSim.statusMessage}
+            </p>
+          )}
           {tab === "Overview" && (
             <>
               <div
@@ -928,186 +983,289 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                 </h2>
               </div>
 
+              {nurseSim.isNurseStep && (
+                <form
+                  onSubmit={nurseSim.saveNurseAllergiesAndHistory}
+                  className="panel data-panel"
+                  style={{ padding: 16, marginBottom: 16 }}
+                >
+                  <div
+                    className="case-section-heading"
+                    style={{ marginBottom: 12 }}
+                  >
+                    <h3 style={{ margin: 0, fontSize: 17 }}>
+                      Nurse Allergies &amp; Medical History
+                    </h3>
+                    {(nurseSim.allergiesField.fromCase ||
+                      nurseSim.medicalHistoryField.fromCase) && (
+                      <span className="status-badge">from case file</span>
+                    )}
+                  </div>
+
+                  <div style={{ display: "grid", gap: 12 }}>
+                    <label
+                      style={{
+                        display: "grid",
+                        gap: 4,
+                        fontSize: 12,
+                        fontWeight: 600,
+                      }}
+                    >
+                      Allergies (comma-separated)
+                      <input
+                        type="text"
+                        value={nurseSim.allergiesInput}
+                        disabled={
+                          !nurseSim.canEditNurse ||
+                          nurseSim.savingAllergiesHistory
+                        }
+                        onChange={(e) =>
+                          nurseSim.setAllergiesInput(e.target.value)
+                        }
+                        placeholder="e.g., Penicillin, Sulfa"
+                        style={{
+                          padding: 8,
+                          borderRadius: 6,
+                          border: "1px solid #ccc",
+                        }}
+                      />
+                    </label>
+
+                    <label
+                      style={{
+                        display: "grid",
+                        gap: 4,
+                        fontSize: 12,
+                        fontWeight: 600,
+                      }}
+                    >
+                      Medical History Notes
+                      <textarea
+                        rows={2}
+                        value={nurseSim.medicalHistoryInput}
+                        disabled={
+                          !nurseSim.canEditNurse ||
+                          nurseSim.savingAllergiesHistory
+                        }
+                        onChange={(e) =>
+                          nurseSim.setMedicalHistoryInput(e.target.value)
+                        }
+                        placeholder="Document relevant past medical history"
+                        style={{
+                          padding: 8,
+                          borderRadius: 6,
+                          border: "1px solid #ccc",
+                        }}
+                      />
+                    </label>
+
+                    {nurseSim.canEditNurse && (
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "flex-end",
+                        }}
+                      >
+                        <button
+                          type="submit"
+                          className="primary-button"
+                          disabled={nurseSim.savingAllergiesHistory}
+                        >
+                          {nurseSim.savingAllergiesHistory
+                            ? "Saving..."
+                            : "Save Allergies & History"}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </form>
+              )}
+
               <div className="clinical-summary-grid">
                 <div className="overview-column">
                   <Card title="Demographics">
-                  <dl className="detail-form-grid">
-                    <Row
-                      label="Age"
-                      value={
-                        patient.patient_age != null
-                          ? `${patient.patient_age} years`
-                          : null
-                      }
-                    />
-
-                    <Row label="Sex" value={patient.patient_sex} />
-
-                    <Row
-                      label="Date of Birth"
-                      value={formatDate(
-                        patient.date_of_birth ?? patient.dob
-                      )}
-                    />
-                  </dl>
-                </Card>
-
-
-                <Card title="Medical History & Diagnoses">
-                  <div className="overview-record-list">
-                    <div className="overview-record">
-                      <strong>Medical History & Active Conditions</strong>
-
-                      <Value
+                    <dl className="detail-form-grid">
+                      <Row
+                        label="Age"
                         value={
-                          patient.medical_history ??
-                          patient.history ??
-                          patient.diagnoses
+                          patient.patient_age != null
+                            ? `${patient.patient_age} years`
+                            : null
                         }
                       />
-                    </div>
 
-                    <div className="overview-record">
-                      <strong>Surgical History</strong>
+                      <Row label="Sex" value={patient.patient_sex} />
 
-                      <span className="overview-record-secondary">
-                        <Value value={patient.surgical_history} />
-                      </span>
-                    </div>
-                  </div>
-                </Card>
+                      <Row
+                        label="Date of Birth"
+                        value={formatDate(
+                          patient.date_of_birth ?? patient.dob
+                        )}
+                      />
+                    </dl>
+                  </Card>
 
-                <Card
-                  title="Current Medications"
-                  action={viewAll("Medications")}
-                >
-                  {Array.isArray(patient.medications) &&
-                  patient.medications.length > 0 ? (
+                  <Card title="Medical History & Diagnoses">
                     <div className="overview-record-list">
-                      {patient.medications.map((medication, index) => {
-                        const text = String(medication);
+                      <div className="overview-record">
+                        <strong>
+                          Medical History &amp; Active Conditions
+                          {nurseSim.isNurseStep &&
+                          nurseSim.medicalHistoryField.fromCase
+                            ? " · from case file"
+                            : ""}
+                        </strong>
 
-                        const match = text.match(
-                          /^(.*?\d+(?:\.\d+)?\s*(?:mcg|mg|g|mL|units?))\s+(.*)$/i
-                        );
+                        <Value
+                          value={
+                            nurseSim.isNurseStep
+                              ? nurseSim.medicalHistoryField.value
+                              : patient.medical_history ??
+                                patient.history ??
+                                patient.diagnoses
+                          }
+                        />
+                      </div>
 
-                        return (
-                          <div className="overview-record" key={index}>
-                            <strong>
-                              {match ? match[1] : text}
-                            </strong>
+                      <div className="overview-record">
+                        <strong>Surgical History</strong>
 
-                            {match && (
+                        <span className="overview-record-secondary">
+                          <Value value={patient.surgical_history} />
+                        </span>
+                      </div>
+                    </div>
+                  </Card>
+
+                  <Card
+                    title="Current Medications"
+                    action={viewAll("Medications")}
+                  >
+                    {Array.isArray(patient.medications) &&
+                    patient.medications.length > 0 ? (
+                      <div className="overview-record-list">
+                        {patient.medications.map((medication, index) => {
+                          const text = String(medication);
+
+                          const match = text.match(
+                            /^(.*?\d+(?:\.\d+)?\s*(?:mcg|mg|g|mL|units?))\s+(.*)$/i
+                          );
+
+                          return (
+                            <div className="overview-record" key={index}>
+                              <strong>
+                                {match ? match[1] : text}
+                              </strong>
+
+                              {match && (
+                                <span className="overview-record-secondary">
+                                  {match[2]}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <Value value={patient.medications} />
+                    )}
+                  </Card>
+
+                  <Card title="Clinical Updates">
+                    {Array.isArray(patient.clinical_updates) &&
+                    patient.clinical_updates.length > 0 ? (
+                      <div className="overview-record-list">
+                        {sortRecent(patient.clinical_updates, [
+                          "created_at",
+                          "date",
+                        ]).map((update, index) => (
+                          <div
+                            className="overview-record"
+                            key={update.id ?? index}
+                          >
+                            <div className="clinical-update-meta">
+                              <span className="clinical-update-type">
+                                {String(update.type ?? update.update_type ?? "Update")
+                                  .replaceAll("_", " ")}
+                              </span>
+
                               <span className="overview-record-secondary">
-                                {match[2]}
+                                {formatDate(update.created_at ?? update.date)}
+                              </span>
+                            </div>
+
+                            <strong>{update.title || "Clinical Update"}</strong>
+
+                            <p className="clinical-update-content">
+                              {update.content}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="case-help-text">
+                        No clinical updates recorded.
+                      </p>
+                    )}
+                  </Card>
+
+                  <Card
+                    title="Referrals"
+                    action={
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => setTab("Referrals")}
+                      >
+                        View All
+                      </button>
+                    }
+                  >
+                    {referrals.length > 0 ? (
+                      <div className="overview-record-list">
+                        {referrals.map((referral, index) => (
+                          <div
+                            className="overview-record"
+                            key={referral.id ?? index}
+                          >
+                            <div className="overview-referral-header">
+                              <strong>
+                                {referral.specialty || "Specialty not recorded"}
+                              </strong>
+
+                              <span className="clinical-update-type">
+                                {referral.status || "Unknown status"}
+                              </span>
+                            </div>
+
+                            <p className="clinical-update-content">
+                              {referral.reason || "No reason recorded."}
+                            </p>
+
+                            {(referral.referred_date ||
+                              referral.created_at ||
+                              referral.date) && (
+                              <span className="overview-record-secondary">
+                                Referred:{" "}
+                                {formatDate(
+                                  referral.referred_date ??
+                                  referral.created_at ??
+                                  referral.date
+                                )}
                               </span>
                             )}
                           </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <Value value={patient.medications} />
-                  )}
-                </Card>
-
-                <Card title="Clinical Updates">
-                  {Array.isArray(patient.clinical_updates) &&
-                  patient.clinical_updates.length > 0 ? (
-                    <div className="overview-record-list">
-                      {sortRecent(patient.clinical_updates, [
-                        "created_at",
-                        "date",
-                      ]).map((update, index) => (
-                        <div
-                          className="overview-record"
-                          key={update.id ?? index}
-                        >
-                          <div className="clinical-update-meta">
-                            <span className="clinical-update-type">
-                              {String(update.type ?? update.update_type ?? "Update")
-                                .replaceAll("_", " ")}
-                            </span>
-
-                            <span className="overview-record-secondary">
-                              {formatDate(update.created_at ?? update.date)}
-                            </span>
-                          </div>
-
-                          <strong>{update.title || "Clinical Update"}</strong>
-
-                          <p className="clinical-update-content">
-                            {update.content}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="case-help-text">
-                      No clinical updates recorded.
-                    </p>
-                  )}
-                </Card>
-
-                <Card
-                  title="Referrals"
-                  action={
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      onClick={() => setTab("Referrals")}
-                    >
-                      View All
-                    </button>
-                  }
-                >
-                  {referrals.length > 0 ? (
-                    <div className="overview-record-list">
-                      {referrals.map((referral, index) => (
-                        <div
-                          className="overview-record"
-                          key={referral.id ?? index}
-                        >
-                          <div className="overview-referral-header">
-                            <strong>
-                              {referral.specialty || "Specialty not recorded"}
-                            </strong>
-
-                            <span className="clinical-update-type">
-                              {referral.status || "Unknown status"}
-                            </span>
-                          </div>
-
-                          <p className="clinical-update-content">
-                            {referral.reason || "No reason recorded."}
-                          </p>
-
-                          {(referral.referred_date ||
-                            referral.created_at ||
-                            referral.date) && (
-                            <span className="overview-record-secondary">
-                              Referred:{" "}
-                              {formatDate(
-                                referral.referred_date ??
-                                referral.created_at ??
-                                referral.date
-                              )}
-                            </span>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="case-help-text">
-                      No referrals recorded.
-                    </p>
-                  )}
-                </Card>
-
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="case-help-text">
+                        No referrals recorded.
+                      </p>
+                    )}
+                  </Card>
                 </div>
 
                 <div className="overview-column">
-
                   <Card title="Contact Information">
                     <dl className="detail-form-grid">
                       <Row
@@ -1116,201 +1274,223 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                       />
 
                       <Row label="Address" value={patient.address} />
-
                     </dl>
                   </Card>
 
-                  <Card title="Allergies">
-                    {Array.isArray(patient.allergies) &&
-                    patient.allergies.length > 0 ? (
-                      <div className="overview-record-list">
-                        {patient.allergies.map((allergy, index) => {
-                          const text = String(allergy);
+                  <Card
+                    title="Allergies"
+                    action={
+                      nurseSim.isNurseStep &&
+                      nurseSim.allergiesField.fromCase ? (
+                        <span className="status-badge">from case file</span>
+                      ) : null
+                    }
+                  >
+                    {(() => {
+                      const activeAllergies = nurseSim.isNurseStep
+                        ? nurseSim.allergiesField.value
+                        : patient.allergies;
 
-                          const match = text.match(
-                            /^(.*?)\s*[–—-]\s*(.*?)\s*\((.*?)\)$/
-                          );
+                      if (Array.isArray(activeAllergies) && activeAllergies.length > 0) {
+                        return (
+                          <div className="overview-record-list">
+                            {activeAllergies.map((allergy, index) => {
+                              const text =
+                                typeof allergy === "string"
+                                  ? allergy
+                                  : allergy?.name ||
+                                    allergy?.substance ||
+                                    JSON.stringify(allergy);
 
-                          const name = match ? match[1] : text;
-                          const reaction = match ? match[2] : null;
-                          const severity = match ? match[3] : null;
+                              const match = text.match(
+                                /^(.*?)\s*[–—-]\s*(.*?)\s*\((.*?)\)$/
+                              );
 
-                          return (
-                            <div className="overview-record" key={index}>
-                              <div className="overview-referral-header">
-                                <strong>{name}</strong>
+                              const name = match ? match[1] : text;
+                              const reaction = match ? match[2] : null;
+                              const severity = match ? match[3] : null;
 
-                                {severity && (
-                                  <span
-                                    className={`allergy-severity ${severity.toLowerCase()}`}
-                                  >
-                                    {severity}
-                                  </span>
-                                )}
-                              </div>
+                              return (
+                                <div className="overview-record" key={index}>
+                                  <div className="overview-referral-header">
+                                    <strong>{name}</strong>
 
-                              {reaction && (
-                                <span className="overview-record-secondary">
-                                  {reaction}
-                                </span>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
+                                    {severity && (
+                                      <span
+                                        className={`allergy-severity ${severity.toLowerCase()}`}
+                                      >
+                                        {severity}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  {reaction && (
+                                    <span className="overview-record-secondary">
+                                      {reaction}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      }
+
+                      return <Value value={activeAllergies} />;
+                    })()}
+                  </Card>
+
+                  <Card title="Current Vitals">
+                    {vitals ? (
+                      <>
+                        <dl className="detail-form-grid">
+                          {vitalFields.map(([label, value]) => (
+                            <Row
+                              key={label}
+                              label={label}
+                              value={value}
+                            />
+                          ))}
+                        </dl>
+                        <p className="case-help-text">
+                          Last recorded:{" "}
+                          {formatDate(
+                            vitals.recorded_at ??
+                            vitals.measured_at ??
+                            vitals.date
+                          )}
+                        </p>
+                      </>
                     ) : (
-                      <Value value={patient.allergies} />
+                      <p className="case-help-text">
+                        No vitals recorded.
+                      </p>
                     )}
                   </Card>
 
-
-                  <Card title="Current Vitals">
-                  {vitals ? (
-                    <>
+                  <Card
+                    title="Recent Labs"
+                    action={viewAll("Labs")}
+                  >
+                    {labs.length ? (
                       <dl className="detail-form-grid">
-                        {vitalFields.map(([label, value]) => (
+                        {labs.slice(0, 5).map((lab, index) => (
                           <Row
-                            key={label}
-                            label={label}
-                            value={value}
+                            key={lab.id ?? index}
+                            label={
+                              lab.test_name ?? lab.name ?? "Lab"
+                            }
+                            value={`${display(
+                              lab.result ?? lab.value
+                            )} ${lab.unit || ""}`}
                           />
                         ))}
                       </dl>
-                      <p className="case-help-text">
-                        Last recorded:{" "}
-                        {formatDate(
-                          vitals.recorded_at ??
-                          vitals.measured_at ??
-                          vitals.date
-                        )}
-                      </p>
-                    </>
-                  ) : (
-                    <p className="case-help-text">
-                      No vitals recorded.
-                    </p>
-                  )}
-                </Card>
-
-                <Card
-                  title="Recent Labs"
-                  action={viewAll("Labs")}
-                >
-                  {labs.length ? (
-                    <dl className="detail-form-grid">
-                      {labs.slice(0, 5).map((lab, index) => (
-                        <Row
-                          key={lab.id ?? index}
-                          label={
-                            lab.test_name ?? lab.name ?? "Lab"
-                          }
-                          value={`${display(
-                            lab.result ?? lab.value
-                          )} ${lab.unit || ""}`}
-                        />
-                      ))}
-                    </dl>
-                  ) : (
-                    <p className="case-help-text">
-                      No structured labs recorded.
-                    </p>
-                  )}
-
-                  {patient.results && (
-                    <dl>
-
-                    </dl>
-                  )}
-                </Card>
-
-                <Card title="Care Team">
-                  {Array.isArray(patient.care_team) &&
-                  patient.care_team.length > 0 ? (
-                    <div className="overview-record-list">
-                      {patient.care_team.map((provider, index) => (
-                        <div
-                          className="overview-record"
-                          key={provider.id ?? index}
-                        >
-                          <strong>{provider.name}</strong>
-
-                          <span className="overview-record-secondary">
-                            {provider.specialty || "Specialty not recorded"}
-                          </span>
-
-                          {provider.is_primary && (
-                            <span className="overview-primary-provider">
-                              Primary Provider
-                            </span>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <Value value={patient.care_team ?? patient.careTeam} />
-                  )}
-                </Card>
-
-                <Card
-                  title="Next Appointment"
-                  action={viewAll("Appointments")}
-                >
-                  {nextAppointment ? (
-                    typeof nextAppointment === "object" ? (
-                      <dl className="detail-form-grid">
-                        <Row
-                          label="Appointment"
-                          value={
-                            nextAppointment.title ??
-                            nextAppointment.type ??
-                            nextAppointment.reason ??
-                            "Appointment"
-                          }
-                        />
-                        <Row
-                          label="Date"
-                          value={formatDate(
-                            nextAppointment.scheduled_at ??
-                            nextAppointment.appointment_date ??
-                            nextAppointment.date
-                          )}
-                        />
-                        <Row
-                          label="Reason"
-                          value={nextAppointment.reason}
-                        />
-                        <Row
-                          label="Location"
-                          value={nextAppointment.location}
-                        />
-                        <Row
-                          label="Status"
-                          value={nextAppointment.status}
-                        />
-                        <Row
-                          label="Provider"
-                          value={nextAppointment.provider}
-                        />
-                      </dl>
                     ) : (
-                      <Value value={nextAppointment} />
-                    )
-                  ) : (
-                    <p className="case-help-text">
-                      No upcoming appointment.
-                    </p>
-                  )}
-                </Card>
+                      <p className="case-help-text">
+                        No structured labs recorded.
+                      </p>
+                    )}
+
+                    {patient.results && (
+                      <dl>
+                      </dl>
+                    )}
+                  </Card>
+
+                  <Card title="Care Team">
+                    {Array.isArray(patient.care_team) &&
+                    patient.care_team.length > 0 ? (
+                      <div className="overview-record-list">
+                        {patient.care_team.map((provider, index) => (
+                          <div
+                            className="overview-record"
+                            key={provider.id ?? index}
+                          >
+                            <strong>{provider.name}</strong>
+
+                            <span className="overview-record-secondary">
+                              {provider.specialty || "Specialty not recorded"}
+                            </span>
+
+                            {provider.is_primary && (
+                              <span className="overview-primary-provider">
+                                Primary Provider
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <Value value={patient.care_team ?? patient.careTeam} />
+                    )}
+                  </Card>
+
+                  <Card
+                    title="Next Appointment"
+                    action={viewAll("Appointments")}
+                  >
+                    {nextAppointment ? (
+                      typeof nextAppointment === "object" ? (
+                        <dl className="detail-form-grid">
+                          <Row
+                            label="Appointment"
+                            value={
+                              nextAppointment.title ??
+                              nextAppointment.type ??
+                              nextAppointment.reason ??
+                              "Appointment"
+                            }
+                          />
+                          <Row
+                            label="Date"
+                            value={formatDate(
+                              nextAppointment.scheduled_at ??
+                              nextAppointment.appointment_date ??
+                              nextAppointment.date
+                            )}
+                          />
+                          <Row
+                            label="Reason"
+                            value={nextAppointment.reason}
+                          />
+                          <Row
+                            label="Location"
+                            value={nextAppointment.location}
+                          />
+                          <Row
+                            label="Status"
+                            value={nextAppointment.status}
+                          />
+                          <Row
+                            label="Provider"
+                            value={nextAppointment.provider}
+                          />
+                        </dl>
+                      ) : (
+                        <Value value={nextAppointment} />
+                      )
+                    ) : (
+                      <p className="case-help-text">
+                        No upcoming appointment.
+                      </p>
+                    )}
+                  </Card>
                 </div>
               </div>
             </>
           )}
+          
 
           {tab === "Medications" && (
             <StudentMedicationsPage
               patient={patient}
               medications={patient.medications}
               assignmentId={patient.assignment_id}
+              isSimulation={nurseSim.isSimulation}
+              canEdit={nurseSim.canEdit}
+              savedReconciliation={nurseSim.medReconField.value}
+              onSaveReconciliation={nurseSim.saveNurseSection}
             />
           )}
 
@@ -1347,10 +1527,72 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
 
           {tab === "Vitals" && (
             <div>
-              <VitalEntryForm
-                patientAge={patient.patient_age}
-                onSubmitVital={handleSaveVital}
-              />
+              {nurseSim.isNurseStep && (
+                <form
+                  onSubmit={nurseSim.saveNurseIntake}
+                  className="panel data-panel"
+                  style={{ padding: 16, marginBottom: 16 }}
+                >
+                  <div className="case-section-heading" style={{ marginBottom: 12 }}>
+                    <h2 style={{ margin: 0, fontSize: 18 }}>
+                      Chief Complaint &amp; Symptoms (Nurse Step)
+                    </h2>
+                    {nurseSim.chiefComplaintField.fromCase && (
+                      <span className="status-badge">from case file</span>
+                    )}
+                  </div>
+
+                  <div style={{ display: "grid", gap: 12 }}>
+                    <label style={{ display: "grid", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                      Chief Complaint *
+                      <input
+                        type="text"
+                        value={nurseSim.chiefComplaintInput}
+                        disabled={!nurseSim.canEdit || nurseSim.savingIntake}
+                        onChange={(e) => nurseSim.setChiefComplaintInput(e.target.value)}
+                        placeholder="Enter chief complaint"
+                        style={{ padding: 8, borderRadius: 6, border: "1px solid #ccc" }}
+                      />
+                    </label>
+
+                    <label style={{ display: "grid", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                      Symptoms
+                      <textarea
+                        rows={2}
+                        value={nurseSim.symptomsInput}
+                        disabled={!nurseSim.canEdit || nurseSim.savingIntake}
+                        onChange={(e) => nurseSim.setSymptomsInput(e.target.value)}
+                        placeholder="Document reported symptoms"
+                        style={{ padding: 8, borderRadius: 6, border: "1px solid #ccc" }}
+                      />
+                    </label>
+
+                    {nurseSim.canEdit && (
+                      <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                        <button
+                          type="submit"
+                          className="primary-button"
+                          disabled={nurseSim.savingIntake}
+                        >
+                          {nurseSim.savingIntake
+                            ? "Saving..."
+                            : "Save Chief Complaint & Symptoms"}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </form>
+              )}
+
+              {(!nurseSim.isNurseStep || nurseSim.canEditNurse) && (
+                <VitalEntryForm
+                  patientAge={patient.patient_age}
+                  onSubmitVital={handleSaveVital}
+                />
+              )}
+  
+            
+
               <Card title="Historical Vitals">
                 <p className="case-help-text" style={{ marginBottom: 12 }}>Click any row to inspect full measurements and clinical warnings.</p>
                 <div style={{ cursor: "pointer" }}>
@@ -1906,32 +2148,13 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
           )}
 
           {tab === "Referrals" && (
-            <Card title="Referrals">
-              <DataTable
-                rows={referrals}
-                columns={[
-                  [
-                    "Specialty",
-                    (item) => display(item.specialty),
-                  ],
-                  [
-                    "Reason",
-                    (item) => display(item.reason),
-                  ],
-                  [
-                    "Status",
-                    (item) => display(item.status),
-                  ],
-                  [
-                    "Date",
-                    (item) =>
-                      formatDate(
-                        item.created_at ?? item.date
-                      ),
-                  ],
-                ]}
-              />
-            </Card>
+            <ReferralsCasePage
+              referrals={referrals}
+              isSimulation={nurseSim.isNurseStep}
+              canEdit={nurseSim.canEditNurse}
+              referralField={nurseSim.referralField}
+              onSaveReferral={nurseSim.saveNurseSection}
+            />
           )}
         </main>
       </div>
