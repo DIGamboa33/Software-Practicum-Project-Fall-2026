@@ -821,39 +821,53 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
               gap: 7,
             }}
           >
-            {TABS.map((item) => (
-              <button
-                key={item}
-                type="button"
-                className="patient-nav-button"
-                aria-current={
-                  tab === item ? "page" : undefined
-                }
-                title={item}
-                onClick={() => setTab(item)}
-                style={{
-                  width: "100%",
-                  padding: "11px 8px",
-                  textAlign: collapsed ? "center" : "left",
-                  border: `1px solid ${tab === item ? MINT : "#e5e9f0"
-                    }`,
-                  borderRadius: 9,
-                  background:
-                    tab === item ? MINT : "#f7f9fc",
-                  color:
-                    tab === item ? "#183b43" : "#53627b",
-                  fontWeight: tab === item ? 700 : 600,
-                  fontSize: 12,
-                  cursor: "pointer",
-                }}
-              >
-                {collapsed
-                  ? item[0]
-                  : item === "Notes"
-                    ? `Notes (${noteCount})`
-                    : item}
-              </button>
-            ))}
+            {TABS.map((item) => {
+              const isDisabledForNurseSim =
+                nurseSim.isSimulation &&
+                ["Labs", "Notes"].includes(item);
+
+              return (
+                <button
+                  key={item}
+                  type="button"
+                  className="patient-nav-button"
+                  disabled={isDisabledForNurseSim}
+                  aria-current={
+                    tab === item ? "page" : undefined
+                  }
+                  title={
+                    isDisabledForNurseSim
+                      ? `${item} is outside the Nurse simulation step`
+                      : item
+                  }
+                  onClick={() => {
+                    if (!isDisabledForNurseSim) setTab(item);
+                  }}
+                  style={{
+                    width: "100%",
+                    padding: "11px 8px",
+                    textAlign: collapsed ? "center" : "left",
+                    border: `1px solid ${tab === item ? MINT : "#e5e9f0"
+                      }`,
+                    borderRadius: 9,
+                    background:
+                      tab === item ? MINT : "#f7f9fc",
+                    color:
+                      tab === item ? "#183b43" : "#53627b",
+                    fontWeight: tab === item ? 700 : 600,
+                    fontSize: 12,
+                    cursor: isDisabledForNurseSim ? "not-allowed" : "pointer",
+                    opacity: isDisabledForNurseSim ? 0.5 : 1,
+                  }}
+                >
+                  {collapsed
+                    ? item[0]
+                    : item === "Notes"
+                      ? `Notes (${noteCount})`
+                      : item}
+                </button>
+              );
+            })}
           </nav>
         </aside>
 
@@ -965,6 +979,103 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                   Patient Overview
                 </h2>
               </div>
+              {nurseSim.isSimulation && (
+                <form
+                  onSubmit={nurseSim.saveNurseAllergiesAndHistory}
+                  className="panel data-panel"
+                  style={{ padding: 16, marginBottom: 16 }}
+                >
+                  <div
+                    className="case-section-heading"
+                    style={{ marginBottom: 12 }}
+                  >
+                    <h3 style={{ margin: 0, fontSize: 17 }}>
+                      Nurse Allergies &amp; Medical History
+                    </h3>
+                    {(nurseSim.allergiesField.fromCase ||
+                      nurseSim.medicalHistoryField.fromCase) && (
+                      <span className="status-badge">from case file</span>
+                    )}
+                  </div>
+
+                  <div style={{ display: "grid", gap: 12 }}>
+                    <label
+                      style={{
+                        display: "grid",
+                        gap: 4,
+                        fontSize: 12,
+                        fontWeight: 600,
+                      }}
+                    >
+                      Allergies (comma-separated)
+                      <input
+                        type="text"
+                        value={nurseSim.allergiesInput}
+                        disabled={
+                          !nurseSim.canEdit ||
+                          nurseSim.savingAllergiesHistory
+                        }
+                        onChange={(e) =>
+                          nurseSim.setAllergiesInput(e.target.value)
+                        }
+                        placeholder="e.g., Penicillin, Sulfa"
+                        style={{
+                          padding: 8,
+                          borderRadius: 6,
+                          border: "1px solid #ccc",
+                        }}
+                      />
+                    </label>
+
+                    <label
+                      style={{
+                        display: "grid",
+                        gap: 4,
+                        fontSize: 12,
+                        fontWeight: 600,
+                      }}
+                    >
+                      Medical History Notes
+                      <textarea
+                        rows={2}
+                        value={nurseSim.medicalHistoryInput}
+                        disabled={
+                          !nurseSim.canEdit ||
+                          nurseSim.savingAllergiesHistory
+                        }
+                        onChange={(e) =>
+                          nurseSim.setMedicalHistoryInput(e.target.value)
+                        }
+                        placeholder="Document relevant past medical history"
+                        style={{
+                          padding: 8,
+                          borderRadius: 6,
+                          border: "1px solid #ccc",
+                        }}
+                      />
+                    </label>
+
+                    {nurseSim.canEdit && (
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "flex-end",
+                        }}
+                      >
+                        <button
+                          type="submit"
+                          className="primary-button"
+                          disabled={nurseSim.savingAllergiesHistory}
+                        >
+                          {nurseSim.savingAllergiesHistory
+                            ? "Saving..."
+                            : "Save Allergies & History"}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </form>
+              )}
 
               <div className="clinical-summary-grid">
                 <Card title="Demographics">
@@ -1024,7 +1135,7 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                       <h3 className="clinical-subheading">
                         Medical History
                       </h3>
-                      <Value value={medicalHistory} />
+                      <Value value={nurseSim.isSimulation ? nurseSim.medicalHistoryField.value : medicalHistory} />
                     </div>
 
                     <div>
@@ -1064,7 +1175,7 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                       )}
                     </dl>
                   ) : (
-                    <Value value={allergies} />
+                    <Value value={nurseSim.isSimulation ? nurseSim.allergiesField.value : allergies} />
                   )}
                 </Card>
 

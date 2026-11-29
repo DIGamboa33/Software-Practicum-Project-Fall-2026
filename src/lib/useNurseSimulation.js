@@ -1,6 +1,26 @@
 import { useCallback, useEffect, useState } from "react";
 import { useEncounter } from "./useEncounter.js";
 
+function formatInitialText(val) {
+  if (val == null) return "";
+  if (Array.isArray(val)) {
+    return val
+      .map((item) =>
+        typeof item === "string"
+          ? item
+          : item?.name || item?.substance || item?.condition_name || "",
+      )
+      .filter(Boolean)
+      .join(", ");
+  }
+  if (typeof val === "object") {
+    return Object.values(val)
+      .filter((v) => typeof v === "string" && v.trim())
+      .join(", ");
+  }
+  return String(val);
+}
+
 export function useNurseSimulation({ assignmentId, patient }) {
   const {
     isSimulation,
@@ -21,6 +41,11 @@ export function useNurseSimulation({ assignmentId, patient }) {
     "allergies",
     patient?.allergies ?? null,
   );
+  const medicalHistoryField = valueFor(
+    "nurse",
+    "medical_history",
+    patient?.medical_history ?? patient?.history ?? null,
+  );
   const medReconField = valueFor(
     "nurse",
     "medication_reconciliation",
@@ -30,7 +55,10 @@ export function useNurseSimulation({ assignmentId, patient }) {
 
   const [chiefComplaintInput, setChiefComplaintInput] = useState("");
   const [symptomsInput, setSymptomsInput] = useState("");
+  const [allergiesInput, setAllergiesInput] = useState("");
+  const [medicalHistoryInput, setMedicalHistoryInput] = useState("");
   const [savingIntake, setSavingIntake] = useState(false);
+  const [savingAllergiesHistory, setSavingAllergiesHistory] = useState(false);
   const [completingStep, setCompletingStep] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
@@ -45,6 +73,14 @@ export function useNurseSimulation({ assignmentId, patient }) {
       typeof symptomsField.value === "string" ? symptomsField.value : "",
     );
   }, [chiefComplaintField.value, symptomsField.value]);
+
+  useEffect(() => {
+    setAllergiesInput(formatInitialText(allergiesField.value));
+  }, [allergiesField.value]);
+
+  useEffect(() => {
+    setMedicalHistoryInput(formatInitialText(medicalHistoryField.value));
+  }, [medicalHistoryField.value]);
 
   const saveNurseSection = useCallback(
     async (patch, successText = "Saved nurse simulation data.") => {
@@ -85,6 +121,32 @@ export function useNurseSimulation({ assignmentId, patient }) {
     [isSimulation, canEdit, chiefComplaintInput, symptomsInput, saveNurseSection],
   );
 
+  const saveNurseAllergiesAndHistory = useCallback(
+    async (event) => {
+      event?.preventDefault?.();
+      if (!isSimulation || !canEdit) return null;
+      try {
+        setSavingAllergiesHistory(true);
+        const parsedAllergies = allergiesInput
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean);
+        return await saveNurseSection(
+          {
+            allergies: parsedAllergies,
+            medical_history: medicalHistoryInput.trim(),
+          },
+          "Nurse allergies and medical history saved.",
+        );
+      } catch {
+        return null;
+      } finally {
+        setSavingAllergiesHistory(false);
+      }
+    },
+    [isSimulation, canEdit, allergiesInput, medicalHistoryInput, saveNurseSection],
+  );
+
   const completeNurseStep = useCallback(async () => {
     if (!isSimulation || !canEdit) return null;
     try {
@@ -110,14 +172,21 @@ export function useNurseSimulation({ assignmentId, patient }) {
     chiefComplaintField,
     symptomsField,
     allergiesField,
+    medicalHistoryField,
     medReconField,
     referralField,
     chiefComplaintInput,
     setChiefComplaintInput,
     symptomsInput,
     setSymptomsInput,
+    allergiesInput,
+    setAllergiesInput,
+    medicalHistoryInput,
+    setMedicalHistoryInput,
     savingIntake,
     saveNurseIntake,
+    savingAllergiesHistory,
+    saveNurseAllergiesAndHistory,
     completingStep,
     completeNurseStep,
     statusMessage,
