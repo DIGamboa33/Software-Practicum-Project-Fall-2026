@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import PharmacyNotesPage from "./PharmacyNotesPage";
+import NursingNotesPage from "./NursingNotesPage";
 import VitalEntryForm from "../components/VitalEntryForm";
 import VitalsDetailModal from "../components/VitalsDetailModal";
 import StudentLabOrderForm from "../components/StudentLabOrderForm";
@@ -14,6 +15,7 @@ import InstructorFeedback from "../components/InstructorFeedback";
 import {
   fetchStudentCases,
   fetchStudentPharmacyNotes,
+  fetchStudentNursingNotes,
   updateStudentCaseStatus,
 } from "../lib/api";
 import StudentMedicationsPage from "./StudentMedicationsPage";
@@ -326,7 +328,9 @@ export default function StudentCaseDetailPage({
     async function loadNoteCount() {
       try {
         const result =
-          await fetchStudentPharmacyNotes(assignmentId);
+          user?.subrole === "Nursing"
+            ? await fetchStudentNursingNotes(assignmentId)
+            : await fetchStudentPharmacyNotes(assignmentId);
 
         const notes = Array.isArray(result)
           ? result
@@ -348,7 +352,7 @@ export default function StudentCaseDetailPage({
       window.removeEventListener("focus", loadNoteCount);
       window.removeEventListener("notes-updated", loadNoteCount);
     };
-  }, [patient?.assignment_id, tab]);
+  }, [patient?.assignment_id, tab, user?.subrole]);
 
   useEffect(() => {
     let active = true;
@@ -968,7 +972,6 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
               {nurseSim.statusMessage}
             </p>
           )}
-
           {tab === "Overview" && (
             <>
               <div
@@ -979,6 +982,7 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                   Patient Overview
                 </h2>
               </div>
+
               {nurseSim.isNurseStep && (
                 <form
                   onSubmit={nurseSim.saveNurseAllergiesAndHistory}
@@ -1012,7 +1016,7 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                         type="text"
                         value={nurseSim.allergiesInput}
                         disabled={
-                          !nurseSim.canEdit ||
+                          !nurseSim.canEditNurse ||
                           nurseSim.savingAllergiesHistory
                         }
                         onChange={(e) =>
@@ -1040,7 +1044,7 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                         rows={2}
                         value={nurseSim.medicalHistoryInput}
                         disabled={
-                          !nurseSim.canEdit ||
+                          !nurseSim.canEditNurse ||
                           nurseSim.savingAllergiesHistory
                         }
                         onChange={(e) =>
@@ -1055,7 +1059,7 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                       />
                     </label>
 
-                    {nurseSim.canEdit && (
+                    {nurseSim.canEditNurse && (
                       <div
                         style={{
                           display: "flex",
@@ -1078,274 +1082,405 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
               )}
 
               <div className="clinical-summary-grid">
-                <Card title="Demographics">
-                  <dl className="detail-form-grid">
-                    <Row
-                      label="Age"
-                      value={patient.patient_age}
-                    />
-                    <Row
-                      label="Sex"
-                      value={patient.patient_sex}
-                    />
-                    <Row
-                      label="Date of Birth"
-                      value={
-                        patient.date_of_birth ?? patient.dob
-                      }
-                    />
-                  </dl>
-                </Card>
-
-                <Card title="Contact Information">
-                  <dl className="detail-form-grid">
-                    <Row
-                      label="Phone"
-                      value={
-                        patient.phone ?? patient.phone_number
-                      }
-                    />
-                    <Row
-                      label="Address"
-                      value={patient.address}
-                    />
-                    <Row
-                      label="Careflow ID"
-                      value={
-                        patient.careflow_id ??
-                        patient.careflowId
-                      }
-                    />
-                    <Row
-                      label="MRN"
-                      value={
-                        patient.mrn ??
-                        patient.medical_record_number
-                      }
-                    />
-                  </dl>
-                </Card>
-
-                <Card
-                  title="Medical History & Diagnoses"
-                  fullWidth
-                >
-                  <div className="medical-history-grid">
-                    <div>
-                      <h3 className="clinical-subheading">
-                        Medical History
-                      </h3>
-                      <Value value={nurseSim.isSimulation ? nurseSim.medicalHistoryField.value : medicalHistory} />
-                    </div>
-
-                    <div>
-                      <h3 className="clinical-subheading">
-                        Diagnoses
-                      </h3>
-                      <Value
+                <div className="overview-column">
+                  <Card title="Demographics">
+                    <dl className="detail-form-grid">
+                      <Row
+                        label="Age"
                         value={
-                          patient.diagnoses ??
-                          patient.diagnosis
+                          patient.patient_age != null
+                            ? `${patient.patient_age} years`
+                            : null
                         }
                       />
-                    </div>
 
-                    <div>
-                      <h3 className="clinical-subheading">
-                        Surgical History
-                      </h3>
-                      <Value
-                        value={patient.surgical_history}
+                      <Row label="Sex" value={patient.patient_sex} />
+
+                      <Row
+                        label="Date of Birth"
+                        value={formatDate(
+                          patient.date_of_birth ?? patient.dob
+                        )}
                       />
-                    </div>
-                  </div>
-                </Card>
-
-                <Card title="Allergies">
-                  {hasAllergyGroups ? (
-                    <dl className="detail-form-grid">
-                      {Object.entries(allergyGroups).map(
-                        ([label, value]) => (
-                          <Row
-                            key={label}
-                            label={label}
-                            value={value}
-                          />
-                        )
-                      )}
                     </dl>
-                  ) : (
-                    <Value value={nurseSim.isSimulation ? nurseSim.allergiesField.value : allergies} />
-                  )}
-                </Card>
+                  </Card>
 
-                <Card
-                  title="Current Medications"
-                  action={viewAll("Medications")}
-                >
-                  <Value value={patient.medications} />
-                </Card>
+                  <Card title="Medical History & Diagnoses">
+                    <div className="overview-record-list">
+                      <div className="overview-record">
+                        <strong>
+                          Medical History &amp; Active Conditions
+                          {nurseSim.isNurseStep &&
+                          nurseSim.medicalHistoryField.fromCase
+                            ? " · from case file"
+                            : ""}
+                        </strong>
 
-                <Card title="Current Vitals">
-                  {vitals ? (
-                    <>
+                        <Value
+                          value={
+                            nurseSim.isNurseStep
+                              ? nurseSim.medicalHistoryField.value
+                              : patient.medical_history ??
+                                patient.history ??
+                                patient.diagnoses
+                          }
+                        />
+                      </div>
+
+                      <div className="overview-record">
+                        <strong>Surgical History</strong>
+
+                        <span className="overview-record-secondary">
+                          <Value value={patient.surgical_history} />
+                        </span>
+                      </div>
+                    </div>
+                  </Card>
+
+                  <Card
+                    title="Current Medications"
+                    action={viewAll("Medications")}
+                  >
+                    {Array.isArray(patient.medications) &&
+                    patient.medications.length > 0 ? (
+                      <div className="overview-record-list">
+                        {patient.medications.map((medication, index) => {
+                          const text = String(medication);
+
+                          const match = text.match(
+                            /^(.*?\d+(?:\.\d+)?\s*(?:mcg|mg|g|mL|units?))\s+(.*)$/i
+                          );
+
+                          return (
+                            <div className="overview-record" key={index}>
+                              <strong>
+                                {match ? match[1] : text}
+                              </strong>
+
+                              {match && (
+                                <span className="overview-record-secondary">
+                                  {match[2]}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <Value value={patient.medications} />
+                    )}
+                  </Card>
+
+                  <Card title="Clinical Updates">
+                    {Array.isArray(patient.clinical_updates) &&
+                    patient.clinical_updates.length > 0 ? (
+                      <div className="overview-record-list">
+                        {sortRecent(patient.clinical_updates, [
+                          "created_at",
+                          "date",
+                        ]).map((update, index) => (
+                          <div
+                            className="overview-record"
+                            key={update.id ?? index}
+                          >
+                            <div className="clinical-update-meta">
+                              <span className="clinical-update-type">
+                                {String(update.type ?? update.update_type ?? "Update")
+                                  .replaceAll("_", " ")}
+                              </span>
+
+                              <span className="overview-record-secondary">
+                                {formatDate(update.created_at ?? update.date)}
+                              </span>
+                            </div>
+
+                            <strong>{update.title || "Clinical Update"}</strong>
+
+                            <p className="clinical-update-content">
+                              {update.content}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="case-help-text">
+                        No clinical updates recorded.
+                      </p>
+                    )}
+                  </Card>
+
+                  <Card
+                    title="Referrals"
+                    action={
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => setTab("Referrals")}
+                      >
+                        View All
+                      </button>
+                    }
+                  >
+                    {referrals.length > 0 ? (
+                      <div className="overview-record-list">
+                        {referrals.map((referral, index) => (
+                          <div
+                            className="overview-record"
+                            key={referral.id ?? index}
+                          >
+                            <div className="overview-referral-header">
+                              <strong>
+                                {referral.specialty || "Specialty not recorded"}
+                              </strong>
+
+                              <span className="clinical-update-type">
+                                {referral.status || "Unknown status"}
+                              </span>
+                            </div>
+
+                            <p className="clinical-update-content">
+                              {referral.reason || "No reason recorded."}
+                            </p>
+
+                            {(referral.referred_date ||
+                              referral.created_at ||
+                              referral.date) && (
+                              <span className="overview-record-secondary">
+                                Referred:{" "}
+                                {formatDate(
+                                  referral.referred_date ??
+                                  referral.created_at ??
+                                  referral.date
+                                )}
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="case-help-text">
+                        No referrals recorded.
+                      </p>
+                    )}
+                  </Card>
+                </div>
+
+                <div className="overview-column">
+                  <Card title="Contact Information">
+                    <dl className="detail-form-grid">
+                      <Row
+                        label="Phone"
+                        value={patient.phone ?? patient.phone_number}
+                      />
+
+                      <Row label="Address" value={patient.address} />
+                    </dl>
+                  </Card>
+
+                  <Card
+                    title="Allergies"
+                    action={
+                      nurseSim.isNurseStep &&
+                      nurseSim.allergiesField.fromCase ? (
+                        <span className="status-badge">from case file</span>
+                      ) : null
+                    }
+                  >
+                    {(() => {
+                      const activeAllergies = nurseSim.isNurseStep
+                        ? nurseSim.allergiesField.value
+                        : patient.allergies;
+
+                      if (Array.isArray(activeAllergies) && activeAllergies.length > 0) {
+                        return (
+                          <div className="overview-record-list">
+                            {activeAllergies.map((allergy, index) => {
+                              const text =
+                                typeof allergy === "string"
+                                  ? allergy
+                                  : allergy?.name ||
+                                    allergy?.substance ||
+                                    JSON.stringify(allergy);
+
+                              const match = text.match(
+                                /^(.*?)\s*[–—-]\s*(.*?)\s*\((.*?)\)$/
+                              );
+
+                              const name = match ? match[1] : text;
+                              const reaction = match ? match[2] : null;
+                              const severity = match ? match[3] : null;
+
+                              return (
+                                <div className="overview-record" key={index}>
+                                  <div className="overview-referral-header">
+                                    <strong>{name}</strong>
+
+                                    {severity && (
+                                      <span
+                                        className={`allergy-severity ${severity.toLowerCase()}`}
+                                      >
+                                        {severity}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  {reaction && (
+                                    <span className="overview-record-secondary">
+                                      {reaction}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      }
+
+                      return <Value value={activeAllergies} />;
+                    })()}
+                  </Card>
+
+                  <Card title="Current Vitals">
+                    {vitals ? (
+                      <>
+                        <dl className="detail-form-grid">
+                          {vitalFields.map(([label, value]) => (
+                            <Row
+                              key={label}
+                              label={label}
+                              value={value}
+                            />
+                          ))}
+                        </dl>
+                        <p className="case-help-text">
+                          Last recorded:{" "}
+                          {formatDate(
+                            vitals.recorded_at ??
+                            vitals.measured_at ??
+                            vitals.date
+                          )}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="case-help-text">
+                        No vitals recorded.
+                      </p>
+                    )}
+                  </Card>
+
+                  <Card
+                    title="Recent Labs"
+                    action={viewAll("Labs")}
+                  >
+                    {labs.length ? (
                       <dl className="detail-form-grid">
-                        {vitalFields.map(([label, value]) => (
+                        {labs.slice(0, 5).map((lab, index) => (
                           <Row
-                            key={label}
-                            label={label}
-                            value={value}
+                            key={lab.id ?? index}
+                            label={
+                              lab.test_name ?? lab.name ?? "Lab"
+                            }
+                            value={`${display(
+                              lab.result ?? lab.value
+                            )} ${lab.unit || ""}`}
                           />
                         ))}
-                      </dl>
-                      <p className="case-help-text">
-                        Last recorded:{" "}
-                        {formatDate(
-                          vitals.recorded_at ??
-                          vitals.measured_at ??
-                          vitals.date
-                        )}
-                      </p>
-                    </>
-                  ) : (
-                    <p className="case-help-text">
-                      No vitals recorded.
-                    </p>
-                  )}
-                </Card>
-
-                <Card
-                  title="Recent Labs"
-                  action={viewAll("Labs")}
-                >
-                  {labs.length ? (
-                    <dl className="detail-form-grid">
-                      {labs.slice(0, 5).map((lab, index) => (
-                        <Row
-                          key={lab.id ?? index}
-                          label={
-                            lab.test_name ?? lab.name ?? "Lab"
-                          }
-                          value={`${display(
-                            lab.result ?? lab.value
-                          )} ${lab.unit || ""}`}
-                        />
-                      ))}
-                    </dl>
-                  ) : (
-                    <p className="case-help-text">
-                      No structured labs recorded.
-                    </p>
-                  )}
-
-                  {patient.results && (
-                    <dl>
-                      <Row
-                        label="Existing Clinical Results"
-                        value={patient.results}
-                      />
-                    </dl>
-                  )}
-                </Card>
-
-                <Card title="Care Team">
-                  <Value
-                    value={
-                      patient.care_team ?? patient.careTeam
-                    }
-                  />
-                </Card>
-
-                <Card
-                  title="Next Appointment"
-                  action={viewAll("Appointments")}
-                >
-                  {nextAppointment ? (
-                    typeof nextAppointment === "object" ? (
-                      <dl className="detail-form-grid">
-                        <Row
-                          label="Appointment"
-                          value={
-                            nextAppointment.title ??
-                            nextAppointment.type ??
-                            nextAppointment.reason ??
-                            "Appointment"
-                          }
-                        />
-                        <Row
-                          label="Date"
-                          value={formatDate(
-                            nextAppointment.scheduled_at ??
-                            nextAppointment.appointment_date ??
-                            nextAppointment.date
-                          )}
-                        />
-                        <Row
-                          label="Reason"
-                          value={nextAppointment.reason}
-                        />
-                        <Row
-                          label="Location"
-                          value={nextAppointment.location}
-                        />
-                        <Row
-                          label="Status"
-                          value={nextAppointment.status}
-                        />
-                        <Row
-                          label="Provider"
-                          value={nextAppointment.provider}
-                        />
                       </dl>
                     ) : (
-                      <Value value={nextAppointment} />
-                    )
-                  ) : (
-                    <p className="case-help-text">
-                      No upcoming appointment.
-                    </p>
-                  )}
-                </Card>
+                      <p className="case-help-text">
+                        No structured labs recorded.
+                      </p>
+                    )}
 
-                <Card title="Clinical Updates">
-                  <Value
-                    value={
-                      patient.clinical_updates ??
-                      patient.clinicalUpdates
-                    }
-                  />
-                </Card>
+                    {patient.results && (
+                      <dl>
+                      </dl>
+                    )}
+                  </Card>
 
-                <Card
-                  title="Referrals"
-                  action={viewAll("Referrals")}
-                >
-                  {referrals.length ? (
-                    <dl className="detail-form-grid">
-                      {referrals
-                        .slice(0, 3)
-                        .map((referral, index) => (
+                  <Card title="Care Team">
+                    {Array.isArray(patient.care_team) &&
+                    patient.care_team.length > 0 ? (
+                      <div className="overview-record-list">
+                        {patient.care_team.map((provider, index) => (
+                          <div
+                            className="overview-record"
+                            key={provider.id ?? index}
+                          >
+                            <strong>{provider.name}</strong>
+
+                            <span className="overview-record-secondary">
+                              {provider.specialty || "Specialty not recorded"}
+                            </span>
+
+                            {provider.is_primary && (
+                              <span className="overview-primary-provider">
+                                Primary Provider
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <Value value={patient.care_team ?? patient.careTeam} />
+                    )}
+                  </Card>
+
+                  <Card
+                    title="Next Appointment"
+                    action={viewAll("Appointments")}
+                  >
+                    {nextAppointment ? (
+                      typeof nextAppointment === "object" ? (
+                        <dl className="detail-form-grid">
                           <Row
-                            key={referral.id ?? index}
-                            label={
-                              referral.specialty ?? "Referral"
-                            }
+                            label="Appointment"
                             value={
-                              referral.reason ??
-                              referral.status
+                              nextAppointment.title ??
+                              nextAppointment.type ??
+                              nextAppointment.reason ??
+                              "Appointment"
                             }
                           />
-                        ))}
-                    </dl>
-                  ) : (
-                    <p className="case-help-text">
-                      No referrals recorded.
-                    </p>
-                  )}
-                </Card>
+                          <Row
+                            label="Date"
+                            value={formatDate(
+                              nextAppointment.scheduled_at ??
+                              nextAppointment.appointment_date ??
+                              nextAppointment.date
+                            )}
+                          />
+                          <Row
+                            label="Reason"
+                            value={nextAppointment.reason}
+                          />
+                          <Row
+                            label="Location"
+                            value={nextAppointment.location}
+                          />
+                          <Row
+                            label="Status"
+                            value={nextAppointment.status}
+                          />
+                          <Row
+                            label="Provider"
+                            value={nextAppointment.provider}
+                          />
+                        </dl>
+                      ) : (
+                        <Value value={nextAppointment} />
+                      )
+                    ) : (
+                      <p className="case-help-text">
+                        No upcoming appointment.
+                      </p>
+                    )}
+                  </Card>
+                </div>
               </div>
             </>
           )}
+          
 
           {tab === "Medications" && (
             <StudentMedicationsPage
@@ -1487,18 +1622,28 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                 />
               )}
             </div>
-          )}
+          )} 
 
           {tab === "Notes" && (
             <>
               <InstructorFeedback grading={grading} />
-              <PharmacyNotesPage
-                selectedCaseId={patient.id}
-                user={user}
-                onNavigate={onNavigate}
-                onSelectNote={setActiveNote}
+
+              {user?.subrole === "Nursing" ? (
+                <NursingNotesPage
+                  selectedCaseId={patient.id}
+                  user={user}
+                  onNavigate={onNavigate}
+                  embedded
+                />
+              ) : (
+                <PharmacyNotesPage
+                  selectedCaseId={patient.id}
+                  user={user}
+                  onNavigate={onNavigate}
+                  onSelectNote={setActiveNote}
                 embedded
-              />
+                  />
+              )}
 
               {activeNoteId && (
               <Card
@@ -1939,45 +2084,66 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
 
 
           {tab === "Appointments" && (
-            <Card title="Appointments">
-              <DataTable
-                rows={appointments}
-                columns={[
-                  [
-                    "Appointment",
-                    (item) =>
-                      item.title ??
-                      item.type ??
-                      item.reason ??
-                      "Appointment",
-                  ],
-                  [
-                    "Date",
-                    (item) =>
-                      formatDate(
-                        item.scheduled_at ??
-                        item.appointment_date ??
-                        item.date
-                      ),
-                  ],
-                  [
-                    "Reason",
-                    (item) => display(item.reason),
-                  ],
-                  [
-                    "Location",
-                    (item) => display(item.location),
-                  ],
-                  [
-                    "Provider",
-                    (item) => display(item.provider),
-                  ],
-                  [
-                    "Status",
-                    (item) => display(item.status),
-                  ],
-                ]}
-              />
+            <Card title="Appointments" fullWidth>
+              {appointments.length > 0 ? (
+                <div className="student-appointments-wrapper">
+                  <table className="student-appointments-table">
+                    <thead>
+                      <tr>
+                        <th>Reason for Visit</th>
+                        <th>Date</th>
+                        <th>Provider</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+
+                    <tbody>
+                      {sortRecent(appointments, [
+                        "appointment_date",
+                        "scheduled_at",
+                        "date",
+                      ]).map((appointment, index) => (
+                        <tr key={appointment.id ?? index}>
+                          <td className="appointment-reason">
+                            {appointment.reason ||
+                              appointment.title ||
+                              "Not recorded"}
+                          </td>
+
+                          <td>
+                            {formatDate(
+                              appointment.appointment_date ??
+                              appointment.scheduled_at ??
+                              appointment.date
+                            )}
+                          </td>
+
+                          <td>
+                            {appointment.provider?.trim() ||
+                              "Not assigned"}
+                          </td>
+
+                          <td>
+                            <span
+                              className={`appointment-status ${
+                                String(appointment.status ?? "")
+                                  .toLowerCase()
+                                  .replaceAll(" ", "-")
+                              }`}
+                            >
+                              {appointment.status || "Unknown"}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="case-help-text">
+                  No appointments recorded.
+                </p>
+              )}
             </Card>
           )}
 
