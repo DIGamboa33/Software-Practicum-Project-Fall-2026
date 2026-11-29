@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   assignInstructorCase,
+  assignInstructorSimulation,
   deleteInstructorDraft,
   fetchInstructorClassroom,
   fetchInstructorDrafts,
@@ -22,6 +23,27 @@ const EMPTY_FORM = {
   expectedDiagnoses: "",
   instructorNotes: "",
 };
+
+// simulation entries:
+const EMPTY_STEPS = { front_desk_checkin: "", nurse_intake: "", provider_visit: "", billing: "" };
+
+// one student per step, the front desk, nurse and biller are fixed roles
+// the specialist can be any other discipline
+const SIMULATION_ROLES = [
+  { key: "front_desk_checkin", label: "Front desk", subroles: ["Front Desk"] },
+  { key: "nurse_intake", label: "Nurse", subroles: ["Nursing"] },
+  { key: "provider_visit", label: "Specialist", subroles: null },
+  { key: "billing", label: "Biller", subroles: ["Biller"] },
+];
+const NON_SPECIALIST_SUBROLES = ["Front Desk", "Nursing", "Biller"];
+
+function studentsForRole(students, role) {
+  return students.filter((student) =>
+    role.subroles
+      ? role.subroles.includes(student.subrole)
+      : !NON_SPECIALIST_SUBROLES.includes(student.subrole),
+  );
+}
 
 const joinParts = (parts) => parts.filter(Boolean).join(" ");
 const medicationText = (item) => joinParts([item.medication_name, item.dosage, item.frequency]);
@@ -164,6 +186,9 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
   const [groupId, setGroupId] = useState("");
   const [individualIds, setIndividualIds] = useState([]);
 
+  const [mode, setMode] = useState("case");
+  const [stepStudents, setStepStudents] = useState(EMPTY_STEPS);
+
   const [patients, setPatients] = useState([]);
   const [patientRecordId, setPatientRecordId] = useState("");
   const [prefilling, setPrefilling] = useState(false);
@@ -185,6 +210,14 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
   const groups = detail?.groups || [];
   const age = removed.dateOfBirth ? "" : ageFromDob(form.dateOfBirth);
   const totalPoints = criteria.reduce((sum, item) => sum + (Number(item.points) || 0), 0);
+
+  // which required roles (required for the simulation) have nobody enrolled in this class
+  const missingRoles = detail
+    ? SIMULATION_ROLES.filter((role) => studentsForRole(students, role).length === 0)
+    : [];
+  const simulationAvailable = Boolean(detail) && missingRoles.length === 0;
+  const isSimulation = mode === "simulation" && simulationAvailable;
+  const stepsReady = SIMULATION_ROLES.every((role) => stepStudents[role.key]);
 
   let selectedIds = individualIds;
   if (audience === "all") selectedIds = students.map((student) => student.id);
@@ -244,6 +277,7 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
     setDetail(null);
     setGroupId("");
     setIndividualIds([]);
+    setStepStudents(EMPTY_STEPS);
     setError("");
   }
 
@@ -304,6 +338,7 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
             payload: {
             form, removed, medications, allergies, history, criteria,
             audience, groupId, individualIds, patientRecordId,
+            mode, stepStudents,
             },
         });
         setDraftId(result.id);
@@ -334,44 +369,59 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
         setGroupId(p.groupId);
         setIndividualIds(p.individualIds);
         setPatientRecordId(p.patientRecordId);
+        setMode(p.mode || "case");
+        setStepStudents(p.stepStudents || EMPTY_STEPS);
     }
 
-  async function handleSubmit(event) {
+    async function handleSubmit(event) {
     event.preventDefault();
 
-    if (!selectedIds.length) {
+    if (isSimulation && !stepsReady) {
+      setError("Choose a student for every step.");
+      return;
+    }
+    if (!isSimulation && !selectedIds.length) {
       setError("Select at least one student.");
       return;
     }
 
-    // A removed field is sent empty
+    //  a removed field is sent empty
     const keep = (name, value) => (removed[name] ? "" : value);
+
+    const common = {
+      noteType: form.noteType,
+      dueAt: form.dueAt ? new Date(form.dueAt).toISOString() : null,
+      patientCase: {
+        title: form.title,
+        patientName: form.patientName,
+        dateOfBirth: keep("dateOfBirth", form.dateOfBirth),
+        patientAge: age,
+        patientSex: keep("patientSex", form.patientSex),
+        chiefComplaint: keep("chiefComplaint", form.chiefComplaint),
+        history: visibleTexts(history).join("; "),
+        medications: visibleTexts(medications),
+        allergies: visibleTexts(allergies),
+        results: keep("results", form.results),
+      },
+      expectations: {
+        expectedDiagnoses: lines(form.expectedDiagnoses),
+        instructorNotes: form.instructorNotes,
+        rubricCriteria: criteria.filter((item) => item.description.trim()),
+      },
+    };
 
     try {
       setSaving(true);
       setError("");
-      const result = await assignInstructorCase(classroomId, {
-        noteType: form.noteType,
-        studentIds: selectedIds,
-        dueAt: form.dueAt ? new Date(form.dueAt).toISOString() : null,
-        patientCase: {
-          title: form.title,
-          patientName: form.patientName,
-          dateOfBirth: keep("dateOfBirth", form.dateOfBirth),
-          patientAge: age,
-          patientSex: keep("patientSex", form.patientSex),
-          chiefComplaint: keep("chiefComplaint", form.chiefComplaint),
-          history: visibleTexts(history).join("; "),
-          medications: visibleTexts(medications),
-          allergies: visibleTexts(allergies),
-          results: keep("results", form.results),
-        },
-        expectations: {
-          expectedDiagnoses: lines(form.expectedDiagnoses),
-          instructorNotes: form.instructorNotes,
-          rubricCriteria: criteria.filter((item) => item.description.trim()),
-        },
-      });
+      const result = isSimulation
+        ? await assignInstructorSimulation(classroomId, {
+            ...common,
+            steps: SIMULATION_ROLES.map((role) => ({
+              stepKey: role.key,
+              studentId: stepStudents[role.key],
+            })),
+          })
+        : await assignInstructorCase(classroomId, { ...common, studentIds: selectedIds });
       onAssigned(result, classroomId);
       dialogRef.current?.close();
       if (draftId) deleteInstructorDraft(draftId).catch(() => {});
@@ -387,7 +437,7 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
       <form className="assign-modal__form" onSubmit={handleSubmit}>
         <header className="assign-modal__header">
           <p className="section-label">Case assignment</p>
-          <h2 id="assign-case-title">Assign a case</h2>
+          <h2 id="assign-case-title">{isSimulation ? "Assign a simulation" : "Assign a case"}</h2>
         </header>
 
         <div className="assign-modal__body admin-form admin-form--one">
@@ -420,6 +470,63 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
               </select>
             </label>
 
+            <fieldset className="assign-audience">
+              <legend>Assignment type</legend>
+              <label>
+                <input checked={!isSimulation} name="assignmentMode" onChange={() => setMode("case")} type="radio" />
+                Single case
+              </label>
+              <label>
+                <input checked={isSimulation} name="assignmentMode" disabled={!simulationAvailable} onChange={() => setMode("simulation")} type="radio" />
+                Simulation (one student per role)
+              </label>
+          </fieldset>
+
+            {detail && !simulationAvailable && (
+              <p className="create-class-form__hint" role="status">
+                This class can't run simulations. It needs an enrolled student for each
+                role. Missing: {missingRoles.map((role) => role.label).join(", ")}. Enroll
+                them first; if they aren't eligible, ask an administrator to allow that discipline.
+              </p>
+            )}
+
+          {isSimulation && (
+            <>
+              <p className="create-class-form__hint">
+                Pick one student for each step. Each student's part opens when the
+                previous student finishes theirs.
+              </p>
+              {SIMULATION_ROLES.map((role, index) => {
+                const options = studentsForRole(students, role);
+                return (
+                  <label key={role.key}>
+                    {index + 1}. {role.label}
+                    <select
+                      onChange={(event) =>
+                        setStepStudents((previous) => ({ ...previous, [role.key]: event.target.value }))
+                      }
+                      value={stepStudents[role.key]}
+                    >
+                      <option value="">
+                        {options.length
+                          ? `Choose a ${role.label.toLowerCase()}`
+                          : `No ${role.label.toLowerCase()} students enrolled`}
+                      </option>
+                      {options.map((student) => (
+                        <option key={student.id} value={student.id}>
+                          {student.name}
+                          {role.subroles ? "" : ` (${student.subrole})`}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                );
+              })}
+            </>
+          )}
+
+          {!isSimulation && (
+            <>
             <fieldset className="assign-audience">
               <legend>Assign to</legend>
               <label>
@@ -472,6 +579,8 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
             <p className="preview-label">
               {selectedIds.length} student{selectedIds.length === 1 ? "" : "s"} selected
             </p>
+            </>
+          )}
           </section>
 
           {/* 2. Patient */}
@@ -653,9 +762,13 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
           >
             Cancel
           </button>
-          <button className="primary-button" disabled={saving || !selectedIds.length} type="submit">
-            {saving ? "Assigning..." : "Assign case"}
-          </button>
+          <button
+            className="primary-button"
+            disabled={saving || (isSimulation ? !stepsReady : !selectedIds.length)}
+            type="submit"
+          >
+            {saving ? "Assigning..." : isSimulation ? "Assign simulation" : "Assign case"}
+        </button>
         </footer>
       </form>
     </dialog>
