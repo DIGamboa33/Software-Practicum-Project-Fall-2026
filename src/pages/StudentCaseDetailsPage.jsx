@@ -17,6 +17,8 @@ import {
 } from "../lib/api";
 import StudentMedicationsPage from "./StudentMedicationsPage";
 import { trainingCases } from "../lib/trainingcases";
+import { useEncounter } from "../lib/useEncounter.js";
+import FrontDeskCheckInForm from "../components/FrontDeskCheckInForm.jsx";
 
 const TABS = [
   "Overview",
@@ -192,6 +194,18 @@ export default function StudentCaseDetailPage({
     selectedCaseId;
 
   const [patient, setPatient] = useState(null);
+
+  const simulation = useEncounter(
+    mode === "training" ? null : patient?.assignment_id
+  );
+
+  const isFrontDeskSimulation =
+    simulation.isSimulation &&
+    simulation.current?.stepKey === "front_desk_checkin";
+
+  const canEditFrontDesk =
+    isFrontDeskSimulation && simulation.canEdit;
+
   const [tab, setTab] = useState("Overview");
   const [collapsed, setCollapsed] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -403,6 +417,14 @@ export default function StudentCaseDetailPage({
     patient.starting_encounter_status ??
     "Scheduled";
 
+  function frontDeskValue(field, caseValue = null) {
+    if (!simulation.isSimulation) return caseValue;
+
+
+    return simulation.valueFor("front_desk", field, caseValue).value;
+  }
+
+
   const labs = sortRecent(patient.labs, [
     "collected_at",
     "recorded_at",
@@ -607,6 +629,35 @@ export default function StudentCaseDetailPage({
 
       {error && <p role="alert">{error}</p>}
 
+      {isFrontDeskSimulation && (
+        <section
+          className="panel data-panel"
+          style={{
+            marginBottom: 16,
+            padding: "16px 20px",
+            borderLeft: "4px solid #78e3d1",
+          }}
+        >
+          <h3 style={{ margin: "0 0 8px" }}>
+            Simulation Mode: Front Desk
+          </h3>
+
+          <p style={{ margin: "0 0 8px" }}>
+            {canEditFrontDesk
+              ? "Complete the patient check-in information before transferring the encounter to Nursing."
+              : "Your Front Desk step is read-only."}
+          </p>
+
+          <span className="status-badge">
+            Step 1 of 4
+          </span>
+        </section>
+      )}
+
+      {simulation.error && (
+        <p role="alert">{simulation.error}</p>
+      )}
+
       <div
         className="patient-workspace"
         style={{
@@ -755,23 +806,25 @@ export default function StudentCaseDetailPage({
               </span>
             </div>
 
-            {ACTIONS[encounter] && (
-              <button
-                type="button"
-                className="primary-button"
-                disabled={updating}
-                onClick={advanceStatus}
-                style={{
-                  padding: "8px 12px",
-                  fontSize: 12,
-                  flexShrink: 0,
-                }}
-              >
-                {updating
-                  ? "Updating..."
-                  : ACTIONS[encounter]}
-              </button>
-            )}
+            {ACTIONS[encounter] &&
+              (!isFrontDeskSimulation ||
+                (canEditFrontDesk && encounter === "Scheduled")) && (
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={updating}
+                  onClick={advanceStatus}
+                  style={{
+                    padding: "8px 12px",
+                    fontSize: 12,
+                    flexShrink: 0,
+                  }}
+                >
+                  {updating
+                    ? "Updating..."
+                    : ACTIONS[encounter]}
+                </button>
+              )}
           </section>
 
           {tab === "Overview" && (
@@ -785,22 +838,31 @@ export default function StudentCaseDetailPage({
                 </h2>
               </div>
 
+              {isFrontDeskSimulation &&
+                !simulation.loading &&
+                !simulation.error && (
+                  <FrontDeskCheckInForm
+                    key={patient.assignment_id}
+                    patient={patient}
+                    simulation={simulation}
+                    encounterStatus={encounter}
+                  />
+                )}
+
               <div className="clinical-summary-grid">
                 <Card title="Demographics">
                   <dl className="detail-form-grid">
                     <Row
                       label="Age"
-                      value={patient.patient_age}
+                      value={frontDeskValue("patient_age", patient.patient_age)}
                     />
                     <Row
                       label="Sex"
-                      value={patient.patient_sex}
+                      value={frontDeskValue("patient_sex", patient.patient_sex)}
                     />
                     <Row
                       label="Date of Birth"
-                      value={
-                        patient.date_of_birth ?? patient.dob
-                      }
+                      value={frontDeskValue("date_of_birth", patient.date_of_birth ?? patient.dob)}
                     />
                   </dl>
                 </Card>
@@ -809,13 +871,11 @@ export default function StudentCaseDetailPage({
                   <dl className="detail-form-grid">
                     <Row
                       label="Phone"
-                      value={
-                        patient.phone ?? patient.phone_number
-                      }
+                      value={frontDeskValue("phone", patient.phone) ?? frontDeskValue("phone_number", patient.phone_number) ?? patient.phone ?? patient.phone_number}
                     />
                     <Row
                       label="Address"
-                      value={patient.address}
+                      value={frontDeskValue("address", patient.address)}
                     />
                     <Row
                       label="Careflow ID"
@@ -833,6 +893,47 @@ export default function StudentCaseDetailPage({
                     />
                   </dl>
                 </Card>
+
+                {simulation.isSimulation && (
+                  <Card title="Insurance Information">
+                    <dl className="detail-form-grid">
+                      <Row
+                        label="Insurance Provider"
+                        value={frontDeskValue(
+                          "insurance_provider",
+                          patient.insurance_provider
+                        )}
+                      />
+
+                      <Row
+                        label="Member ID"
+                        value={frontDeskValue(
+                          "insurance_member_id",
+                          patient.insurance_member_id
+                        )}
+                      />
+
+                      <Row
+                        label="Group Number"
+                        value={frontDeskValue(
+                          "insurance_group_number",
+                          patient.insurance_group_number
+                        )}
+                      />
+                    </dl>
+                  </Card>
+                )}
+
+                {simulation.isSimulation && (
+                  <Card title="Reason for Visit">
+                    <Value
+                      value={frontDeskValue(
+                        "reason_for_visit",
+                        patient.chief_complaint
+                      )}
+                    />
+                  </Card>
+                )}
 
                 <Card
                   title="Medical History & Diagnoses"
@@ -958,9 +1059,7 @@ export default function StudentCaseDetailPage({
 
                 <Card title="Care Team">
                   <Value
-                    value={
-                      patient.care_team ?? patient.careTeam
-                    }
+                    value={frontDeskValue("care_team", patient.care_team ?? patient.careTeam)}
                   />
                 </Card>
 
@@ -1133,13 +1232,13 @@ export default function StudentCaseDetailPage({
 
           {tab === "Notes" && (
             <>
-            <InstructorFeedback grading={grading} />
-            <PharmacyNotesPage
-              selectedCaseId={patient.id}
-              user={user}
-              onNavigate={onNavigate}
-              embedded
-            />
+              <InstructorFeedback grading={grading} />
+              <PharmacyNotesPage
+                selectedCaseId={patient.id}
+                user={user}
+                onNavigate={onNavigate}
+                embedded
+              />
             </>
           )}
 
