@@ -18,6 +18,8 @@ import {
 } from "../lib/api";
 import StudentMedicationsPage from "./StudentMedicationsPage";
 import { trainingCases } from "../lib/trainingcases";
+import { useNurseSimulation } from "../lib/useNurseSimulation";
+import ReferralsCasePage from "../components/ReferralsCasePage";
 
 const TABS = [
   "Overview",
@@ -193,6 +195,11 @@ export default function StudentCaseDetailPage({
     selectedCaseId;
 
   const [patient, setPatient] = useState(null);
+  const nurseSim = useNurseSimulation({
+    assignmentId: patient?.assignment_id,
+    patient,
+  });
+
   const [tab, setTab] = useState("Overview");
   const [collapsed, setCollapsed] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -453,6 +460,10 @@ export default function StudentCaseDetailPage({
       </div>
     );
   }
+  
+  const activeChiefComplaint = nurseSim.isSimulation
+    ? nurseSim.chiefComplaintField.value
+    : patient.chief_complaint;
 
   const encounter =
     patient.encounter_status ??
@@ -873,9 +884,12 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                 }}
               >
                 Chief Complaint
+                {nurseSim.isSimulation && nurseSim.chiefComplaintField.fromCase
+                  ? " · from case file"
+                  : ""}
               </p>
               <strong style={{ fontSize: 13 }}>
-                {display(patient.chief_complaint)}
+                {display(activeChiefComplaint)}
               </strong>
             </div>
 
@@ -893,12 +907,12 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                 {encounter}
               </span>
             </div>
-
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {ACTIONS[encounter] && (
               <button
                 type="button"
                 className="primary-button"
-                disabled={updating}
+                disabled={updating || (nurseSim.isSimulation && !nurseSim.canEdit)}
                 onClick={advanceStatus}
                 style={{
                   padding: "8px 12px",
@@ -911,7 +925,35 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                   : ACTIONS[encounter]}
               </button>
             )}
+            {nurseSim.isSimulation && nurseSim.canEdit && (
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={nurseSim.completingStep}
+                  onClick={nurseSim.completeNurseStep}
+                  style={{
+                    padding: "8px 12px",
+                    fontSize: 12,
+                    flexShrink: 0,
+                  }}
+                >
+                  {nurseSim.completingStep ? "Completing..." : "Complete Step"}
+                </button>
+              )}
+            </div>
+
+
           </section>
+          {nurseSim.errorMessage && (
+            <p role="alert" style={{ color: "#d9534f", marginBottom: 12 }}>
+              {nurseSim.errorMessage}
+            </p>
+          )}
+          {nurseSim.statusMessage && (
+            <p role="status" style={{ color: "#2e7665", marginBottom: 12 }}>
+              {nurseSim.statusMessage}
+            </p>
+          )}
 
           {tab === "Overview" && (
             <>
@@ -1199,6 +1241,10 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
               patient={patient}
               medications={patient.medications}
               assignmentId={patient.assignment_id}
+              isSimulation={nurseSim.isSimulation}
+              canEdit={nurseSim.canEdit}
+              savedReconciliation={nurseSim.medReconField.value}
+              onSaveReconciliation={nurseSim.saveNurseSection}
             />
           )}
 
@@ -1235,10 +1281,72 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
 
           {tab === "Vitals" && (
             <div>
-              <VitalEntryForm
-                patientAge={patient.patient_age}
-                onSubmitVital={handleSaveVital}
-              />
+              {nurseSim.isSimulation && (
+                <form
+                  onSubmit={nurseSim.saveNurseIntake}
+                  className="panel data-panel"
+                  style={{ padding: 16, marginBottom: 16 }}
+                >
+                  <div className="case-section-heading" style={{ marginBottom: 12 }}>
+                    <h2 style={{ margin: 0, fontSize: 18 }}>
+                      Chief Complaint &amp; Symptoms (Nurse Step)
+                    </h2>
+                    {nurseSim.chiefComplaintField.fromCase && (
+                      <span className="status-badge">from case file</span>
+                    )}
+                  </div>
+
+                  <div style={{ display: "grid", gap: 12 }}>
+                    <label style={{ display: "grid", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                      Chief Complaint *
+                      <input
+                        type="text"
+                        value={nurseSim.chiefComplaintInput}
+                        disabled={!nurseSim.canEdit || nurseSim.savingIntake}
+                        onChange={(e) => nurseSim.setChiefComplaintInput(e.target.value)}
+                        placeholder="Enter chief complaint"
+                        style={{ padding: 8, borderRadius: 6, border: "1px solid #ccc" }}
+                      />
+                    </label>
+
+                    <label style={{ display: "grid", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                      Symptoms
+                      <textarea
+                        rows={2}
+                        value={nurseSim.symptomsInput}
+                        disabled={!nurseSim.canEdit || nurseSim.savingIntake}
+                        onChange={(e) => nurseSim.setSymptomsInput(e.target.value)}
+                        placeholder="Document reported symptoms"
+                        style={{ padding: 8, borderRadius: 6, border: "1px solid #ccc" }}
+                      />
+                    </label>
+
+                    {nurseSim.canEdit && (
+                      <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                        <button
+                          type="submit"
+                          className="primary-button"
+                          disabled={nurseSim.savingIntake}
+                        >
+                          {nurseSim.savingIntake
+                            ? "Saving..."
+                            : "Save Chief Complaint & Symptoms"}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </form>
+              )}
+
+              {(!nurseSim.isSimulation || nurseSim.canEdit) && (
+                <VitalEntryForm
+                  patientAge={patient.patient_age}
+                  onSubmitVital={handleSaveVital}
+                />
+              )}
+  
+            
+
               <Card title="Historical Vitals">
                 <p className="case-help-text" style={{ marginBottom: 12 }}>Click any row to inspect full measurements and clinical warnings.</p>
                 <div style={{ cursor: "pointer" }}>
@@ -1763,32 +1871,13 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
           )}
 
           {tab === "Referrals" && (
-            <Card title="Referrals">
-              <DataTable
-                rows={referrals}
-                columns={[
-                  [
-                    "Specialty",
-                    (item) => display(item.specialty),
-                  ],
-                  [
-                    "Reason",
-                    (item) => display(item.reason),
-                  ],
-                  [
-                    "Status",
-                    (item) => display(item.status),
-                  ],
-                  [
-                    "Date",
-                    (item) =>
-                      formatDate(
-                        item.created_at ?? item.date
-                      ),
-                  ],
-                ]}
-              />
-            </Card>
+            <ReferralsCasePage
+              referrals={referrals}
+              isSimulation={nurseSim.isSimulation}
+              canEdit={nurseSim.canEdit}
+              referralField={nurseSim.referralField}
+              onSaveReferral={nurseSim.saveNurseSection}
+            />
           )}
         </main>
       </div>
