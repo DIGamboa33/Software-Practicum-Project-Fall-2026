@@ -120,7 +120,9 @@ studentRouter.get("/cases", async (request, response) => {
         medications,
         allergies,
         results,
-        starting_encounter_status
+        starting_encounter_status,
+        patient_record_id,
+        date_of_birth
       )
     `)
     .eq("student_id", user.id)
@@ -134,13 +136,319 @@ studentRouter.get("/cases", async (request, response) => {
     });
   }
 
-  const cases = data.map((assignment) => ({
-    ...assignment.case,
-    assignment_id: assignment.id,
-    encounter_status: assignment.encounter_status,
-  }));
+try {
+  const cases = await Promise.all(
+    data.map(async (assignment) => {
+      const caseData = {
+        ...assignment.case,
+        assignment_id: assignment.id,
+        encounter_status: assignment.encounter_status,
+      };
+
+      // Preserve cases without a linked patient.
+      if (!caseData.patient_record_id) {
+        return caseData;
+      }
+
+      // Retrieve the linked patient record.
+      const { data: patientRecord, error: patientError } =
+        await supabaseAdmin
+          .from("patient_records")
+          .select(`
+            profile_id,
+            date_of_birth,
+            sex,
+            phone,
+            address,
+            primary_provider
+          `)
+          .eq("id", caseData.patient_record_id)
+          .maybeSingle();
+
+      if (patientError) throw patientError;
+
+      if (!patientRecord) {
+        return caseData;
+      }
+
+      // Retrieve the patient's CareFlow ID.
+      const { data: profile, error: profileError } =
+        await supabaseAdmin
+          .from("profiles")
+          .select("careflow_id")
+          .eq("id", patientRecord.profile_id)
+          .maybeSingle();
+
+      if (profileError) throw profileError;
+
+      const portal = supabaseAdmin.schema("patient_portal");
+
+      const [appointmentsResult, careTeamResult, referralsResult] =
+        await Promise.all([
+          portal
+            .from("appointments")
+            .select(`
+              id,
+              provider_id,
+              appointment_date,
+              status,
+              reason,
+              location
+            `)
+            .eq("patient_id", patientRecord.profile_id)
+            .order("appointment_date", { ascending: true }),
+
+          portal
+            .from("care_team")
+            .select(`
+              id,
+              provider_id,
+              subrole_id,
+              is_primary
+            `)
+            .eq("patient_id", patientRecord.profile_id)
+            .order("is_primary", { ascending: false }),
+
+          portal
+            .from("referrals")
+            .select(`
+              id,
+              referring_provider_id,
+              specialty,
+              reason,
+              status,
+              referred_date,
+              created_at
+            `)
+            .eq("patient_id", patientRecord.profile_id)
+            .order("referred_date", { ascending: false }),
+        ]);
+
+      if (appointmentsResult.error) throw appointmentsResult.error;
+      if (careTeamResult.error) throw careTeamResult.error;
+      if (referralsResult.error) throw referralsResult.error;
+
+      const appointments = appointmentsResult.data ?? [];
+      const careTeam = careTeamResult.data ?? [];
+      const referrals = referralsResult.data ?? [];
+
+      const [
+        historyResult,
+        allergiesResult,
+        medicationsResult,
+        vitalsResult,
+        clinicalUpdatesResult,
+      ] = await Promise.all([
+        portal
+          .from("medical_history")
+          .select("condition_name, status, diagnosed_date, notes")
+          .eq("profile_id", patientRecord.profile_id),
+
+        portal
+          .from("allergies")
+          .select("allergen, reaction, severity, status, notes")
+          .eq("profile_id", patientRecord.profile_id),
+
+        portal
+          .from("medications")
+          .select(`
+            id,
+            medication_name,
+            dosage,
+            frequency,
+            status,
+            prescribed_by
+          `)
+          .eq("patient_id", patientRecord.profile_id),
+
+        portal
+          .from("vitals")
+          .select(`
+            id,
+            blood_pressure,
+            heart_rate,
+            weight_lbs,
+            blood_glucose_mg_dl,
+            recorded_date
+          `)
+          .eq("patient_id", patientRecord.profile_id)
+          .order("recorded_date", { ascending: false }),
+
+        portal
+          .from("clinical_updates")
+          .select(`
+            id,
+            update_type,
+            title,
+            content,
+            created_at
+          `)
+          .eq("patient_id", patientRecord.profile_id)
+          .order("created_at", { ascending: false }),
+      ]);
+
+      if (historyResult.error) throw historyResult.error;
+      if (allergiesResult.error) throw allergiesResult.error;
+      if (medicationsResult.error) throw medicationsResult.error;
+      if (vitalsResult.error) throw vitalsResult.error;
+      if (clinicalUpdatesResult.error) throw clinicalUpdatesResult.error;
+
+      const medicalHistory = historyResult.data ?? [];
+      const allergies = allergiesResult.data ?? [];
+      const medications = medicationsResult.data ?? [];
+      const vitals = vitalsResult.data ?? [];
+      const clinicalUpdates = clinicalUpdatesResult.data ?? [];
+
+      const providerIds = [
+        ...new Set([
+          ...appointments.map((item) => item.provider_id),
+          ...careTeam.map((item) => item.provider_id),
+          ...referrals.map((item) => item.referring_provider_id),
+        ].filter(Boolean)),
+      ];
+
+      let providerNames = new Map();
+
+      if (providerIds.length > 0) {
+        const { data: providers, error: providersError } =
+          await supabaseAdmin
+            .from("profiles")
+            .select("id, first_name, last_name")
+            .in("id", providerIds);
+
+        if (providersError) throw providersError;
+
+        providerNames = new Map(
+          (providers ?? []).map((provider) => [
+            provider.id,
+            `${provider.first_name ?? ""} ${provider.last_name ?? ""}`.trim(),
+          ])
+        );
+      }
+
+      const subroleIds = [
+        ...new Set(
+          careTeam.map((item) => item.subrole_id).filter(Boolean)
+        ),
+      ];
+
+      let subroleNames = new Map();
+
+      if (subroleIds.length > 0) {
+        const { data: subroles, error: subrolesError } =
+          await supabaseAdmin
+            .from("subroles")
+            .select("id, name")
+            .in("id", subroleIds);
+
+        if (subrolesError) throw subrolesError;
+
+        subroleNames = new Map(
+          (subroles ?? []).map((subrole) => [
+            subrole.id,
+            subrole.name,
+          ])
+        );
+      }
+
+      return {
+        ...caseData,
+
+        date_of_birth:
+          patientRecord.date_of_birth ?? caseData.date_of_birth,
+
+        patient_sex:
+          patientRecord.sex ?? caseData.patient_sex,
+
+        phone: patientRecord.phone,
+        address: patientRecord.address,
+        primary_provider: patientRecord.primary_provider,
+        careflow_id: profile?.careflow_id ?? null,
+
+        appointments: appointments.map((item) => ({
+          ...item,
+          provider: providerNames.get(item.provider_id) || null,
+        })),
+
+        care_team: careTeam.map((item) => ({
+          id: item.id,
+          name: providerNames.get(item.provider_id) || "Unknown provider",
+          specialty: subroleNames.get(item.subrole_id) || null,
+          is_primary: item.is_primary,
+        })),
+
+        referrals: referrals.map((item) => ({
+          ...item,
+          referring_provider:
+            providerNames.get(item.referring_provider_id) || null,
+        })),
+
+        medical_history: medicalHistory.length
+          ? medicalHistory.map((item) =>
+              [
+                item.condition_name,
+                item.status ? `(${item.status})` : null,
+              ].filter(Boolean).join(" ")
+            )
+          : caseData.history,
+
+        diagnoses: medicalHistory
+          .filter((item) =>
+            item.status?.toLowerCase() === "active"
+          )
+          .map((item) => item.condition_name),
+
+        allergies: allergies.length
+          ? allergies.map((item) =>
+              [
+                item.allergen,
+                item.reaction ? `- ${item.reaction}` : null,
+                item.severity ? `(${item.severity})` : null,
+              ].filter(Boolean).join(" ")
+            )
+          : caseData.allergies,
+
+        medications: medications.length
+          ? medications
+              .filter((item) =>
+                item.status?.toLowerCase() === "active"
+              )
+              .map((item) =>
+                [
+                  item.medication_name,
+                  item.dosage,
+                  item.frequency,
+                ].filter(Boolean).join(" ")
+              )
+          : caseData.medications,
+
+        vitals: vitals.map((item) => ({
+          ...item,
+          recorded_at: item.recorded_date,
+        })),
+
+        clinical_updates: clinicalUpdates.map((item) => ({
+          title: item.title,
+          content: item.content,
+          date: item.created_at,
+          type: item.update_type,
+        })),
+
+        portal_medical_history: medicalHistory,
+        portal_allergies: allergies,
+        portal_medications: medications,
+      };
+    })
+  );
 
   return response.json(cases);
+} catch (error) {
+  console.error("Unable to load patient information:", error.message);
+
+  return response.status(500).json({
+    message: "Unable to load patient information.",
+  });
+}
 });
 
 
