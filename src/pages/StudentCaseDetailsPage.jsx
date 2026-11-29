@@ -823,7 +823,7 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
           >
             {TABS.map((item) => {
               const isDisabledForNurseSim =
-                nurseSim.isSimulation &&
+                nurseSim.isNurseStep &&
                 ["Labs", "Notes"].includes(item);
 
               return (
@@ -939,7 +939,7 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                   : ACTIONS[encounter]}
               </button>
             )}
-            {nurseSim.isSimulation && nurseSim.canEdit && (
+            { nurseSim.canEditNurse && (
                 <button
                   type="button"
                   className="primary-button"
@@ -979,7 +979,7 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                   Patient Overview
                 </h2>
               </div>
-              {nurseSim.isSimulation && (
+              {nurseSim.isNurseStep && (
                 <form
                   onSubmit={nurseSim.saveNurseAllergiesAndHistory}
                   className="panel data-panel"
@@ -1392,7 +1392,7 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
 
           {tab === "Vitals" && (
             <div>
-              {nurseSim.isSimulation && (
+              {nurseSim.isNurseStep && (
                 <form
                   onSubmit={nurseSim.saveNurseIntake}
                   className="panel data-panel"
@@ -1449,7 +1449,7 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                 </form>
               )}
 
-              {(!nurseSim.isSimulation || nurseSim.canEdit) && (
+              {(!nurseSim.isNurseStep || nurseSim.canEditNurse) && (
                 <VitalEntryForm
                   patientAge={patient.patient_age}
                   onSubmitVital={handleSaveVital}
@@ -1984,8 +1984,8 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
           {tab === "Referrals" && (
             <ReferralsCasePage
               referrals={referrals}
-              isSimulation={nurseSim.isSimulation}
-              canEdit={nurseSim.canEdit}
+              isSimulation={nurseSim.isNurseStep}
+              canEdit={nurseSim.canEditNurse}
               referralField={nurseSim.referralField}
               onSaveReferral={nurseSim.saveNurseSection}
             />

@@ -24,11 +24,16 @@ function formatInitialText(val) {
 export function useNurseSimulation({ assignmentId, patient }) {
   const {
     isSimulation,
+    current,
     canEdit,
     valueFor,
     save,
     complete,
   } = useEncounter(assignmentId);
+
+  const stepKey = current?.stepKey ?? null;
+  const isNurseStep = isSimulation && stepKey === "nurse_intake";
+  const canEditNurse = isNurseStep && canEdit;
 
   const chiefComplaintField = valueFor(
     "nurse",
@@ -84,7 +89,7 @@ export function useNurseSimulation({ assignmentId, patient }) {
 
   const saveNurseSection = useCallback(
     async (patch, successText = "Saved nurse simulation data.") => {
-      if (!isSimulation || !canEdit) return null;
+      if (!canEditNurse) return null;
       try {
         setErrorMessage("");
         setStatusMessage("");
@@ -96,13 +101,13 @@ export function useNurseSimulation({ assignmentId, patient }) {
         throw err;
       }
     },
-    [isSimulation, canEdit, save],
+    [canEditNurse, save],
   );
 
   const saveNurseIntake = useCallback(
     async (event) => {
       event?.preventDefault?.();
-      if (!isSimulation || !canEdit) return null;
+      if (!canEditNurse) return null;
       try {
         setSavingIntake(true);
         return await saveNurseSection(
@@ -118,13 +123,13 @@ export function useNurseSimulation({ assignmentId, patient }) {
         setSavingIntake(false);
       }
     },
-    [isSimulation, canEdit, chiefComplaintInput, symptomsInput, saveNurseSection],
+    [canEditNurse, chiefComplaintInput, symptomsInput, saveNurseSection],
   );
 
   const saveNurseAllergiesAndHistory = useCallback(
     async (event) => {
       event?.preventDefault?.();
-      if (!isSimulation || !canEdit) return null;
+      if (!canEditNurse) return null;
       try {
         setSavingAllergiesHistory(true);
         const parsedAllergies = allergiesInput
@@ -144,11 +149,11 @@ export function useNurseSimulation({ assignmentId, patient }) {
         setSavingAllergiesHistory(false);
       }
     },
-    [isSimulation, canEdit, allergiesInput, medicalHistoryInput, saveNurseSection],
+    [canEditNurse, allergiesInput, medicalHistoryInput, saveNurseSection],
   );
 
   const completeNurseStep = useCallback(async () => {
-    if (!isSimulation || !canEdit) return null;
+    if (!canEditNurse) return null;
     try {
       setCompletingStep(true);
       setErrorMessage("");
@@ -162,11 +167,14 @@ export function useNurseSimulation({ assignmentId, patient }) {
     } finally {
       setCompletingStep(false);
     }
-  }, [isSimulation, canEdit, complete]);
+  }, [canEditNurse, complete]);
 
   return {
     isSimulation,
+    stepKey,
+    isNurseStep,
     canEdit,
+    canEditNurse,
     valueFor,
     saveNurseSection,
     chiefComplaintField,
