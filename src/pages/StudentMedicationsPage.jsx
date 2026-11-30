@@ -6,6 +6,11 @@ export default function StudentMedicationsPage({
   patient,
   medications,
   assignmentId,
+  isSimulation = false,
+  canEdit = true,
+  savedReconciliation = null,
+  onSaveReconciliation,
+  onSaveMedications,
 }) {
   const [activeSection, setActiveSection] = useState("current");
   const [search, setSearch] = useState("");
@@ -114,6 +119,58 @@ export default function StudentMedicationsPage({
         [field]: value,
       },
     }));
+  }
+
+  const [savingMedications, setSavingMedications] = useState(false);
+
+  async function handleSaveNurseMedications() {
+    if (!isSimulation || !canEdit) return;
+
+    const formattedSelectedDrugs = selectedDrugs.map((drug) => {
+      const details = medicationDetails[drug.rxcui] || {};
+      const detailParts = [
+        details.dose,
+        details.route,
+        details.frequency,
+      ]
+        .map((part) => (typeof part === "string" ? part.trim() : ""))
+        .filter(Boolean);
+
+      return detailParts.length > 0
+        ? `${drug.name} (${detailParts.join(" · ")})`
+        : drug.name;
+    });
+
+    const nextMedications = Array.from(
+      new Set([
+        ...(Array.isArray(medications) ? medications : []),
+        ...formattedSelectedDrugs,
+      ]),
+    );
+
+    const reconciliationPayload = {
+      statuses: medicationStatuses,
+      notes: medicationNotes,
+      selectedDrugs,
+      drugDetails: medicationDetails,
+    };
+
+    try {
+      setSavingMedications(true);
+      if (typeof onSaveMedications === "function") {
+        await onSaveMedications(nextMedications, reconciliationPayload);
+      } else if (typeof onSaveReconciliation === "function") {
+        await onSaveReconciliation(
+          {
+            medications: nextMedications,
+            medication_reconciliation: reconciliationPayload,
+          },
+          "Nurse medications saved to simulation.",
+        );
+      }
+    } finally {
+      setSavingMedications(false);
+    }
   }
 
   return (
@@ -650,7 +707,18 @@ export default function StudentMedicationsPage({
               })
             )}
 
-
+            {isSimulation && canEdit && (
+              <button
+                type="button"
+                className="primary-button"
+                disabled={savingMedications}
+                onClick={handleSaveNurseMedications}
+                style={{ marginTop: 16, marginRight: 8 }}
+              >
+                {savingMedications ? "Saving..." : "Save Medications to Step"}
+              </button>
+            )}
+            
         {/* VIEW SELECTED MEDICATIONS */}
             <button
               type="button"
