@@ -663,7 +663,7 @@ function InstructorReviewPage() {
         );
       }
     }
-  
+
 
     async function openSubmission(assignmentId) {
 
@@ -1214,6 +1214,6 @@ function InstructorReviewPage() {
       </div>
     );
   }
-  
+
 
   export default InstructorReviewPage;
