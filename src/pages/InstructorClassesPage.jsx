@@ -20,6 +20,9 @@ function InstructorClassesPage({ user }) {
   // Instructor student enrollment form.
   const [isEnrollOpen, setIsEnrollOpen] = useState(false);
   const [selectedEnrollIds, setSelectedEnrollIds] = useState([]);
+  const [enrollmentSearch, setEnrollmentSearch] = useState("");
+  const [enrollmentPage, setEnrollmentPage] = useState(1);
+  const [enrollmentPerPage, setEnrollmentPerPage] = useState(10);
   const [isGroupOpen, setIsGroupOpen] = useState(false);
   const [groupName, setGroupName] = useState("");
   const [selectedGroupStudentIds, setSelectedGroupStudentIds] = useState([]);
@@ -133,6 +136,8 @@ async function loadAssignedCases(id) {
   useEffect(() => {
     setIsEnrollOpen(false);
     setSelectedEnrollIds([]);
+    setEnrollmentSearch("");
+    setEnrollmentPage(1);
     setIsAnnouncementOpen(false);
     setAnnouncementDraft({ title: "", body: "", isPinned: false });
   }, [classroomId]);
@@ -278,6 +283,29 @@ async function loadAssignedCases(id) {
     (rosterPage - 1) * rosterPerPage,
     rosterPage * rosterPerPage,
   );
+  const eligibleLearners = (classroomDetail?.availableStudents || []).filter((student) => {
+    const search = enrollmentSearch.trim().toLowerCase();
+    if (!search) return true;
+    return [student.name, student.subrole, student.utepId]
+      .filter(Boolean)
+      .some((value) => String(value).toLowerCase().includes(search));
+  });
+  const visibleEligibleLearners = eligibleLearners.slice(
+    (enrollmentPage - 1) * enrollmentPerPage,
+    enrollmentPage * enrollmentPerPage,
+  );
+
+  function openEnrollmentModal() {
+    setEnrollmentSearch("");
+    setEnrollmentPage(1);
+    setIsEnrollOpen(true);
+  }
+
+  function closeEnrollmentModal() {
+    setIsEnrollOpen(false);
+    setEnrollmentSearch("");
+    setEnrollmentPage(1);
+  }
 
   return (
     <div className="dashboard-page content-page instructor-workspace">
@@ -335,7 +363,7 @@ async function loadAssignedCases(id) {
                 <div><p className="section-label">Roster · {classroom.discipline}</p><h2>Enrolled learners</h2></div>
                 <div className="panel__header-actions">
                   <span className="preview-label">{classroomDetail.students.length} active</span>
-                  <button className="secondary-button" disabled={!classroomDetail.availableStudents.length} onClick={() => setIsEnrollOpen(true)} type="button"><Icon name="plus" size={15} /> Enroll learner</button>
+                  <button className="secondary-button" disabled={!classroomDetail.availableStudents.length} onClick={openEnrollmentModal} type="button"><Icon name="plus" size={15} /> Enroll learner</button>
                   <button className="secondary-button" disabled={!classroomDetail.students.length} onClick={() => setIsGroupOpen(true)} type="button"><Icon name="plus" size={15} /> Create group</button>
                 </div>
               </div>
@@ -498,70 +526,88 @@ async function loadAssignedCases(id) {
             ) : !isAnnouncementOpen && <p className="directory-loading">No announcements have been posted for this class yet.</p>}
           </section>
 
-          {/* Derek: Instructor student enrollment form. */}
           {isEnrollOpen && (
-            <section className="panel create-class-panel group-creation-panel">
-              <div className="panel__header">
-                <div>
-                  <p className="section-label">Student enrollment</p>
-                  <h2>Enroll eligible learners</h2>
-                </div>
-
-                <button
-                  className="row-action"
-                  aria-label="Close enrollment form"
-                  onClick={() => setIsEnrollOpen(false)}
-                  type="button"
-                >
-                  ×
-                </button>
-              </div>
-
-              <form
-                className="create-class-form"
-                onSubmit={handleEnrollStudents}
+            <div className="account-modal-backdrop" onMouseDown={closeEnrollmentModal}>
+              <section
+                aria-labelledby="enrollment-modal-title"
+                className="panel account-detail-modal enrollment-modal"
+                onMouseDown={(event) => event.stopPropagation()}
+                role="dialog"
+                aria-modal="true"
               >
-                <div>
-                  <p className="create-class-form__hint">
-                    Select students whose primary discipline is accepted by
-                    this classroom.
-                  </p>
-
-                  <div className="eligible-learner-list">
-                    {classroomDetail.availableStudents.map((student) => (
-                      <label key={student.id}>
-                        <input
-                          type="checkbox"
-                          checked={selectedEnrollIds.includes(student.id)}
-                          onChange={() => toggleEnrollment(student.id)}
-                        />
-
-                        <span>{student.name}</span>
-                        <small>{student.subrole}</small>
-                      </label>
-                    ))}
+                <div className="panel__header">
+                  <div>
+                    <p className="section-label">Student enrollment</p>
+                    <h2 id="enrollment-modal-title">Enroll learners in {classroom.short_name}</h2>
+                    <p className="enrollment-modal__intro">Search the eligible roster, select one or more learners, then add them to this classroom.</p>
                   </div>
+                  <button className="row-action" aria-label="Close enrollment window" onClick={closeEnrollmentModal} type="button">×</button>
                 </div>
 
-                <div className="admin-form__actions">
-                  <button
-                    className="secondary-button"
-                    onClick={() => setIsEnrollOpen(false)}
-                    type="button"
-                  >
-                    Cancel
-                  </button>
+                <form onSubmit={handleEnrollStudents}>
+                  <div className="enrollment-modal__toolbar">
+                    <label className="table-search">
+                      <span className="sr-only">Search eligible learners</span>
+                      <input
+                        onChange={(event) => { setEnrollmentSearch(event.target.value); setEnrollmentPage(1); }}
+                        placeholder="Search by learner, UTEP ID, or discipline"
+                        type="search"
+                        value={enrollmentSearch}
+                      />
+                    </label>
+                    <span className="preview-label">{selectedEnrollIds.length} selected</span>
+                  </div>
 
-                  <button
-                    className="primary-button"
-                    disabled={isSaving || !selectedEnrollIds.length}
-                    type="submit"
-                  >
-                    {isSaving ? "Enrolling..." : "Enroll selected"}
-                  </button>
-                </div>
-              </form>
-            </section>
+                  <div className="table-wrap enrollment-modal__table">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th aria-label="Select learner" />
+                          <th>Learner</th>
+                          <th>UTEP ID</th>
+                          <th>Discipline</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {visibleEligibleLearners.length ? visibleEligibleLearners.map((student) => (
+                          <tr key={student.id}>
+                            <td>
+                              <input
+                                aria-label={`Select ${student.name}`}
+                                checked={selectedEnrollIds.includes(student.id)}
+                                onChange={() => toggleEnrollment(student.id)}
+                                type="checkbox"
+                              />
+                            </td>
+                            <td><strong>{student.name}</strong></td>
+                            <td>{student.utepId || "Not provided"}</td>
+                            <td>{student.subrole || "Not assigned"}</td>
+                          </tr>
+                        )) : (
+                          <tr><td className="empty-table-cell" colSpan="4">No eligible learners match that search.</td></tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <Pagination
+                    currentPage={enrollmentPage}
+                    itemLabel="eligible learners"
+                    onPageChange={setEnrollmentPage}
+                    onPageSizeChange={(size) => { setEnrollmentPerPage(size); setEnrollmentPage(1); }}
+                    pageSize={enrollmentPerPage}
+                    totalItems={eligibleLearners.length}
+                  />
+
+                  <div className="admin-form__actions enrollment-modal__actions">
+                    <button className="secondary-button" onClick={closeEnrollmentModal} type="button">Cancel</button>
+                    <button className="primary-button" disabled={isSaving || !selectedEnrollIds.length} type="submit">
+                      {isSaving ? "Enrolling..." : `Enroll selected (${selectedEnrollIds.length})`}
+                    </button>
+                  </div>
+                </form>
+              </section>
+            </div>
           )}
 
 

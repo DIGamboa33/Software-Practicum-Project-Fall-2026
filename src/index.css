@@ -1918,6 +1918,17 @@ button {
 .directory-sidebar { display: grid; gap: 17px; }
 .account-modal-backdrop { position: fixed; z-index: 30; inset: 0; display: grid; place-items: center; padding: 24px; background: rgba(24, 34, 61, .12); -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); }
 .account-detail-modal { box-sizing: border-box; width: min(680px, 100%); max-height: min(760px, calc(100vh - 48px)); padding: 24px; overflow-y: auto; box-shadow: 0 26px 72px rgba(37, 48, 72, .28); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.enrollment-modal { width: min(940px, 100%); }
+.enrollment-modal__intro { max-width: 610px; margin: 5px 0 0; color: #748197; font-size: 12px; line-height: 1.5; }
+.enrollment-modal__toolbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 20px 0 12px; }
+.enrollment-modal__toolbar .table-search { flex: 1; }
+.enrollment-modal__toolbar .table-search input { width: 100%; }
+.enrollment-modal__table { max-height: 390px; overflow: auto; border: 1px solid #edf0f5; border-radius: 9px; }
+.enrollment-modal__table table { min-width: 610px; }
+.enrollment-modal__table th:first-child, .enrollment-modal__table td:first-child { width: 34px; text-align: center; }
+.enrollment-modal__table input[type="checkbox"] { width: 16px; height: 16px; accent-color: #6278d2; cursor: pointer; }
+.enrollment-modal__actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 18px; }
 .account-detail-modal .panel__header { align-items: flex-start; }
 .account-detail-modal dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .account-detail-modal dl div:nth-child(5) { grid-column: 1 / -1; }
