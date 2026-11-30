@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   addInstructorGroupMembers,
   createInstructorClassroomGroup,
@@ -12,6 +12,14 @@ import {
 import AssignCaseModal from "../components/AssignCaseModal";
 import Icon from "../components/Icon";
 import Pagination from "../components/Pagination";
+
+function letterGrade(percentage) {
+  if (percentage >= 90) return "A";
+  if (percentage >= 80) return "B";
+  if (percentage >= 70) return "C";
+  if (percentage >= 60) return "D";
+  return "F";
+}
 
 function InstructorClassesPage({ user }) {
   const [classrooms, setClassrooms] = useState([]);
@@ -36,6 +44,10 @@ function InstructorClassesPage({ user }) {
   const [isAssignOpen, setIsAssignOpen] = useState(false);
   const [rosterPage, setRosterPage] = useState(1);
   const [rosterPerPage, setRosterPerPage] = useState(10);
+  const [insightsTab, setInsightsTab] = useState("progress");
+  const [gradeSearch, setGradeSearch] = useState("");
+  const [gradePage, setGradePage] = useState(1);
+  const [gradesPerPage, setGradesPerPage] = useState(10);
 
   const [assignedCases, setAssignedCases] = useState([]);
   const [announcements, setAnnouncements] = useState([]);
@@ -45,13 +57,6 @@ function InstructorClassesPage({ user }) {
     body: "",
     isPinned: false,
   });
-
-const NOTE_LABELS = {
-  Draft: "Draft",
-  "Pending Review": "Submitted",
-  Returned: "Returned",
-  Approved: "Approved",
-};
 
 async function loadAssignedCases(id) {
   try {
@@ -138,6 +143,9 @@ async function loadAssignedCases(id) {
     setSelectedEnrollIds([]);
     setEnrollmentSearch("");
     setEnrollmentPage(1);
+    setInsightsTab("progress");
+    setGradeSearch("");
+    setGradePage(1);
     setIsAnnouncementOpen(false);
     setAnnouncementDraft({ title: "", body: "", isPinned: false });
   }, [classroomId]);
@@ -294,6 +302,36 @@ async function loadAssignedCases(id) {
     (enrollmentPage - 1) * enrollmentPerPage,
     enrollmentPage * enrollmentPerPage,
   );
+  const assignmentRows = useMemo(
+    () => assignedCases.flatMap((caseItem) => caseItem.students.map((student) => ({
+      ...student,
+      caseTitle: caseItem.title,
+      dueAt: caseItem.dueAt,
+      noteType: caseItem.noteType,
+    }))),
+    [assignedCases],
+  );
+  const learnerGradeRows = useMemo(() => (classroomDetail?.students || []).map((learner) => {
+    const learnerAssignments = assignmentRows.filter((assignment) => assignment.studentId === learner.id);
+    const graded = learnerAssignments.filter((assignment) => assignment.grade);
+    const earnedPoints = graded.reduce((total, assignment) => total + assignment.grade.earnedPoints, 0);
+    const possiblePoints = graded.reduce((total, assignment) => total + assignment.grade.possiblePoints, 0);
+    const percentage = possiblePoints ? Math.round((earnedPoints / possiblePoints) * 100) : null;
+    const submitted = learnerAssignments.filter((assignment) => ["Pending Review", "Approved", "Returned"].includes(assignment.noteStatus)).length;
+    return { ...learner, assignments: learnerAssignments.length, graded: graded.length, submitted, percentage };
+  }), [assignmentRows, classroomDetail?.students]);
+  const filteredGradeRows = learnerGradeRows.filter((learner) => {
+    const search = gradeSearch.trim().toLowerCase();
+    if (!search) return true;
+    return [learner.name, learner.utepId, learner.subrole].filter(Boolean).some((value) => String(value).toLowerCase().includes(search));
+  });
+  const visibleGradeRows = filteredGradeRows.slice((gradePage - 1) * gradesPerPage, gradePage * gradesPerPage);
+  const submittedAssignments = assignmentRows.filter((assignment) => ["Pending Review", "Approved", "Returned"].includes(assignment.noteStatus)).length;
+  const gradedAssignments = assignmentRows.filter((assignment) => assignment.grade).length;
+  const gradeRowsWithScores = learnerGradeRows.filter((learner) => learner.percentage !== null);
+  const classAverage = gradeRowsWithScores.length
+    ? Math.round(gradeRowsWithScores.reduce((total, learner) => total + learner.percentage, 0) / gradeRowsWithScores.length)
+    : null;
 
   function openEnrollmentModal() {
     setEnrollmentSearch("");
@@ -402,62 +440,89 @@ async function loadAssignedCases(id) {
             </article>
           </section>
 
-          <section className="panel assigned-cases">
-            <div className="panel__header">
-              <div>
-                <p className="section-label">Assigned cases</p>
-                <h2>Cases in {classroom.short_name}</h2>
-              </div>
-              <span className="preview-label">{assignedCases.length} cases</span>
+          <section className="instructor-class-insights">
+            <div className="instructor-overview-metrics instructor-class-insights__metrics">
+              <article className="panel instructor-overview-metric instructor-overview-metric--teal"><span>Enrolled learners</span><strong>{classroomDetail.students.length}</strong><small>Active roster</small></article>
+              <article className="panel instructor-overview-metric"><span>Case assignments</span><strong>{assignmentRows.length}</strong><small>Across {assignedCases.length} cases</small></article>
+              <article className="panel instructor-overview-metric instructor-overview-metric--amber"><span>Submitted work</span><strong>{submittedAssignments}</strong><small>Ready or returned for review</small></article>
+              <article className="panel instructor-overview-metric instructor-overview-metric--rose"><span>Class average</span><strong>{classAverage === null ? "—" : `${classAverage}%`}</strong><small>{classAverage === null ? "Grades appear after scoring" : `${letterGrade(classAverage)} average`}</small></article>
             </div>
 
-            {assignedCases.length ? (
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Case</th>
-                      <th>Note type</th>
-                      <th>Due</th>
-                      <th>Students</th>
-                      <th>Submitted</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {assignedCases.map((item) => {
-                      const submitted = item.students.filter(
-                        (student) => student.noteStatus === "Pending Review" || student.noteStatus === "Approved",
-                      ).length;
-                      return (
-                        <tr key={item.caseId}>
-                          <td>
-                            <strong>{item.title}</strong>
-                            <small>Patient: {item.patientName}</small>
-                          </td>
-                          <td>{item.noteType.toUpperCase()}</td>
-                          <td>{item.dueAt ? new Date(item.dueAt).toLocaleString() : "No due date"}</td>
-                          <td>
-                            <details>
-                              <summary>{item.students.length} student{item.students.length === 1 ? "" : "s"}</summary>
-                              <ul>
-                                {item.students.map((student) => (
-                                  <li key={student.assignmentId}>
-                                    {student.name}: {NOTE_LABELS[student.noteStatus] || student.noteStatus}
-                                  </li>
-                                ))}
-                              </ul>
-                            </details>
-                          </td>
-                          <td>{submitted} / {item.students.length}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+            <article className="panel assigned-cases instructor-class-insights__panel">
+              <div className="panel__header">
+                <div>
+                  <p className="section-label">Class performance</p>
+                  <h2>{classroom.short_name} learning progress</h2>
+                  <p className="assignment-builder__copy">Review case activity or compare each learner’s current grade and completion status.</p>
+                </div>
+                <span className="preview-label">{gradedAssignments} graded</span>
               </div>
-            ) : (
-              <p className="directory-loading">No cases have been assigned in this class yet.</p>
-            )}
+
+              <div className="class-workspace-tabs__bar instructor-insights-tabs" role="tablist">
+                <button aria-selected={insightsTab === "progress"} className={insightsTab === "progress" ? "class-workspace-tab class-workspace-tab--active" : "class-workspace-tab"} onClick={() => setInsightsTab("progress")} role="tab" type="button">Case progress <span>{assignedCases.length}</span></button>
+                <button aria-selected={insightsTab === "grades"} className={insightsTab === "grades" ? "class-workspace-tab class-workspace-tab--active" : "class-workspace-tab"} onClick={() => setInsightsTab("grades")} role="tab" type="button">Learner grades <span>{classroomDetail.students.length}</span></button>
+              </div>
+
+              {insightsTab === "progress" && (
+                assignedCases.length ? (
+                  <div className="table-wrap admin-scroll-table">
+                    <table>
+                      <thead>
+                        <tr><th>Case</th><th>Note type</th><th>Due</th><th>Learners</th><th>Submitted</th><th>Graded</th></tr>
+                      </thead>
+                      <tbody>
+                        {assignedCases.map((item) => {
+                          const submitted = item.students.filter((student) => ["Pending Review", "Approved", "Returned"].includes(student.noteStatus)).length;
+                          const graded = item.students.filter((student) => student.grade).length;
+                          return (
+                            <tr key={item.caseId}>
+                              <td><strong>{item.title}</strong><small>Patient: {item.patientName}</small></td>
+                              <td>{item.noteType.toUpperCase()}</td>
+                              <td>{item.dueAt ? new Date(item.dueAt).toLocaleString() : "No due date"}</td>
+                              <td>{item.students.length}</td>
+                              <td>{submitted} / {item.students.length}</td>
+                              <td>{graded} / {item.students.length}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : <p className="directory-loading">No cases have been assigned in this class yet.</p>
+              )}
+
+              {insightsTab === "grades" && (
+                <>
+                  <div className="instructor-grade-toolbar">
+                    <label className="table-search">
+                      <span className="sr-only">Search learner grades</span>
+                      <input onChange={(event) => { setGradeSearch(event.target.value); setGradePage(1); }} placeholder="Search learner, UTEP ID, or discipline" type="search" value={gradeSearch} />
+                    </label>
+                    <span className="preview-label">{gradeRowsWithScores.length} with grades</span>
+                  </div>
+                  <div className="table-wrap admin-scroll-table">
+                    <table>
+                      <thead>
+                        <tr><th>Learner</th><th>UTEP ID</th><th>Discipline</th><th>Assigned</th><th>Submitted</th><th>Current grade</th></tr>
+                      </thead>
+                      <tbody>
+                        {visibleGradeRows.length ? visibleGradeRows.map((learner) => (
+                          <tr key={learner.id}>
+                            <td><strong>{learner.name}</strong></td>
+                            <td>{learner.utepId || "Not provided"}</td>
+                            <td>{learner.subrole || "Not assigned"}</td>
+                            <td>{learner.assignments}</td>
+                            <td>{learner.submitted} / {learner.assignments}</td>
+                            <td>{learner.percentage === null ? <span className="class-grade-pending">Not graded</span> : <span className={`instructor-grade-mark instructor-grade-mark--${letterGrade(learner.percentage).toLowerCase()}`}>{learner.percentage}% <b>{letterGrade(learner.percentage)}</b></span>}</td>
+                          </tr>
+                        )) : <tr><td className="empty-table-cell" colSpan="6">No learners match that search.</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                  <Pagination currentPage={gradePage} itemLabel="learners" onPageChange={setGradePage} onPageSizeChange={(size) => { setGradesPerPage(size); setGradePage(1); }} pageSize={gradesPerPage} totalItems={filteredGradeRows.length} />
+                </>
+              )}
+            </article>
           </section>
 
           <section className="panel class-announcement-manager">

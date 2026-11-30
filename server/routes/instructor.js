@@ -1638,7 +1638,7 @@ instructorRouter.get("/classrooms/:classroomId/assignments", async (request, res
       admin.from("profiles").select("id, first_name, last_name").in("id", studentIds),
       learning
         .from("notes")
-        .select("assignment_id, status, updated_at")
+        .select("id, assignment_id, status, updated_at")
         .in("assignment_id", assignmentIds)
         .order("updated_at", { ascending: false }),
     ]);
@@ -1652,11 +1652,67 @@ instructorRouter.get("/classrooms/:classroomId/assignments", async (request, res
         `${item.first_name || ""} ${item.last_name || ""}`.trim(),
       ]),
     );
-    const noteStatusByAssignment = new Map();
+    const latestNoteByAssignment = new Map();
     for (const note of notesResult.data || []) {
-      if (!noteStatusByAssignment.has(note.assignment_id)) {
-        noteStatusByAssignment.set(note.assignment_id, note.status); // newest first
+      if (!latestNoteByAssignment.has(note.assignment_id)) {
+        latestNoteByAssignment.set(note.assignment_id, note); // newest first
       }
+    }
+
+    const noteIds = (notesResult.data || []).map((note) => note.id);
+    const assignmentIdByNoteId = new Map(
+      (notesResult.data || []).map((note) => [note.id, note.assignment_id]),
+    );
+    const [reviewsResult, criteriaResult] = await Promise.all([
+      noteIds.length
+        ? learning
+            .from("note_reviews")
+            .select("id, note_id, created_at")
+            .in("note_id", noteIds)
+            .order("created_at", { ascending: false })
+        : { data: [], error: null },
+      learning
+        .from("rubric_criteria")
+        .select("case_id, max_points")
+        .in("case_id", caseIds),
+    ]);
+    if (reviewsResult.error || criteriaResult.error) {
+      throw reviewsResult.error || criteriaResult.error;
+    }
+
+    // Match the student-facing grade logic: the newest review across every
+    // note attempt for an assignment is the current grade. A new draft or
+    // resubmission must not hide an already-scored review from instructors.
+    const latestReviewByAssignment = new Map();
+    for (const review of reviewsResult.data || []) {
+      const assignmentId = assignmentIdByNoteId.get(review.note_id);
+      if (assignmentId && !latestReviewByAssignment.has(assignmentId)) {
+        latestReviewByAssignment.set(assignmentId, review);
+      }
+    }
+
+    const reviewIds = [...latestReviewByAssignment.values()].map((review) => review.id);
+    const { data: scores, error: scoresError } = reviewIds.length
+      ? await learning
+          .from("review_scores")
+          .select("review_id, points_awarded")
+          .in("review_id", reviewIds)
+      : { data: [], error: null };
+    if (scoresError) throw scoresError;
+
+    const pointsByReview = new Map();
+    for (const score of scores || []) {
+      pointsByReview.set(
+        score.review_id,
+        (pointsByReview.get(score.review_id) || 0) + Number(score.points_awarded || 0),
+      );
+    }
+    const possiblePointsByCase = new Map();
+    for (const criterion of criteriaResult.data || []) {
+      possiblePointsByCase.set(
+        criterion.case_id,
+        (possiblePointsByCase.get(criterion.case_id) || 0) + Number(criterion.max_points || 0),
+      );
     }
 
     // One row per case, with its students underneath
@@ -1672,11 +1728,21 @@ instructorRouter.get("/classrooms/:classroomId/assignments", async (request, res
         createdAt: item.created_at,
         students: [],
       };
+      const note = latestNoteByAssignment.get(item.id);
+      const review = latestReviewByAssignment.get(item.id);
+      const possiblePoints = possiblePointsByCase.get(item.case_id) || 0;
       entry.students.push({
         assignmentId: item.id,
+        studentId: item.student_id,
         name: namesById.get(item.student_id) || "Unknown student",
         encounterStatus: item.encounter_status,
-        noteStatus: noteStatusByAssignment.get(item.id) || "Not started",
+        noteStatus: note?.status || "Not started",
+        grade: review && possiblePoints > 0
+          ? {
+              earnedPoints: pointsByReview.get(review.id) || 0,
+              possiblePoints,
+            }
+          : null,
       });
       byCase.set(item.case_id, entry);
     }

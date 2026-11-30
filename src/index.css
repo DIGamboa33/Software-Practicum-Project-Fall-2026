@@ -1952,6 +1952,20 @@ button {
 .instructor-overview-metric--rose::after { background: #d88088; }
 .instructor-overview-metric span, .instructor-overview-metric small { color: #8490a5; font-size: 11px; }
 .instructor-overview-metric strong { display: block; margin: 6px 0 3px; color: #35415e; font-family: Manrope, sans-serif; font-size: 27px; }
+.instructor-class-insights { margin-top: 17px; }
+.instructor-class-insights__metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 17px; }
+.instructor-class-insights__panel { min-width: 0; }
+.instructor-insights-tabs { margin: 18px 0 16px; }
+.instructor-grade-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 14px; margin: 0 0 13px; }
+.instructor-grade-toolbar .table-search { flex: 1; }
+.instructor-grade-toolbar .table-search input { width: 100%; }
+.instructor-grade-mark { display: inline-flex; align-items: center; gap: 7px; padding: 5px 8px; border-radius: 7px; color: #48766d; background: #eaf7f3; font-size: 11px; font-weight: 800; }
+.instructor-grade-mark b { display: inline-grid; width: 19px; height: 19px; place-items: center; border-radius: 50%; color: #fff; background: #5dbba9; font-size: 10px; }
+.instructor-grade-mark--c, .instructor-grade-mark--d { color: #966d2e; background: #fff7e9; }
+.instructor-grade-mark--c b, .instructor-grade-mark--d b { background: #e3a44c; }
+.instructor-grade-mark--f { color: #a75860; background: #fff0f1; }
+.instructor-grade-mark--f b { background: #d88088; }
+.class-grade-pending { color: #8b96a8; font-size: 11px; font-style: italic; }
 
 /* Patient workspace data visuals and contained lists. */
 .patient-metric-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -2158,6 +2172,7 @@ button {
   .admin-academic-insights { grid-template-columns: 1fr; }
   .academic-classroom-modal__grid { grid-template-columns: 1fr; }
   .instructor-overview-metrics { grid-template-columns: 1fr 1fr; }
+  .instructor-class-insights__metrics { grid-template-columns: 1fr 1fr; }
   .instructor-overview-grid, .classes-layout { grid-template-columns: 1fr; }
   .create-class-form { grid-template-columns: 1fr; }
   .group-overview-list { grid-template-columns: 1fr 1fr; }
@@ -2178,6 +2193,7 @@ button {
   .class-group-list { grid-template-columns: 1fr; }
   .eligible-learner-list { grid-template-columns: 1fr; }
   .panel__header-actions { align-items: flex-end; flex-direction: column; }
+  .instructor-grade-toolbar { align-items: stretch; flex-direction: column; }
   .enrolled-student-list > div { grid-template-columns: 31px 1fr; }
   .enrolled-student-list em, .enrolled-student-list b { grid-column: 2; width: fit-content; text-align: left; }
   .group-overview-list { grid-template-columns: 1fr; }
