@@ -26,8 +26,8 @@ import { useEncounter } from "../lib/useEncounter";
 import FrontDeskCheckInForm from "../components/FrontDeskCheckInForm.jsx";
 
 const TABS = [
-  "Overview",
   "Instructions",
+  "Overview",
   "Medications",
   "Labs",
   "Notes",
@@ -348,7 +348,13 @@ export default function StudentCaseDetailPage({
 
         if (!selected) throw new Error("Case not found.");
 
-        if (active) setPatient(selected);
+        if (active) {
+          setPatient(selected);
+          const hasInstructions = Boolean(
+            selected.instructions?.trim() || selected.step_instructions?.trim(),
+          );
+          setTab(hasInstructions ? "Instructions" : "Overview");
+        }
       } catch (err) {
         if (active) {
           setError(err.message || "Unable to load patient.");
@@ -946,7 +952,7 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
           >
             {visibleTabs.map((item) => {
               const isDisabledForNurseSim =
-              (isFrontDeskSimulation && item !== "Overview") ||
+              (isFrontDeskSimulation && !["Overview", "Instructions"].includes(item)) ||
               (nurseSim.isNurseStep &&
                 ["Labs", "Notes"].includes(item)) ||
 
