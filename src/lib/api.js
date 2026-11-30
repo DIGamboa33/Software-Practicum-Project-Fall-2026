@@ -582,6 +582,44 @@ export async function fetchStudentPharmacyNotes(assignmentId) {
   return payload;
 }
 
+// Fetch all Nursing notes for a student's assigned case.
+export async function fetchStudentNursingNotes(assignmentId) {
+  const accessToken = sessionStorage.getItem(
+    "careflow-access-token"
+  );
+
+  if (!accessToken) {
+    throw new Error("No active session. Please sign in again.");
+  }
+
+  if (!assignmentId) {
+    throw new Error("Assignment ID is required.");
+  }
+
+  const response = await fetch(
+    `/api/student/notes/${encodeURIComponent(assignmentId)}?scope=nursing`,
+    {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    }
+  );
+
+  const payload = await response.json();
+
+  if (!response.ok) {
+    throw new Error(
+      payload.message || "Unable to load Nursing notes."
+    );
+  }
+
+  if (!Array.isArray(payload)) {
+    throw new Error("Unexpected Nursing notes response.");
+  }
+
+  return payload;
+}
+
 export async function updateStudentCaseStatus(
   assignmentId,
   encounterStatus,
@@ -1165,4 +1203,57 @@ export function assignInstructorSimulation(classroomId, simulation) {
     method: "POST",
     body: JSON.stringify(simulation),
   });
+}
+
+export async function fetchStudentNoteAttachments(noteId) {
+  const accessToken = sessionStorage.getItem("careflow-access-token");
+  if (!accessToken) {
+    throw new Error("No active session. Please sign in again.");
+  }
+
+  const response = await fetch(
+    `/api/student/notes/${encodeURIComponent(noteId)}/attachments`,
+    {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    },
+  );
+
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(payload.message || "Unable to load note attachments.");
+  }
+  return payload;
+}
+
+export async function saveStudentNoteAttachments(noteId, { vitalId, labOrderIds }) {
+  const accessToken = sessionStorage.getItem("careflow-access-token");
+  if (!accessToken) {
+    throw new Error("No active session. Please sign in again.");
+  }
+
+  const response = await fetch(
+    `/api/student/notes/${encodeURIComponent(noteId)}/attachments`,
+    {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ vitalId, labOrderIds }),
+    },
+  );
+
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(payload.message || "Unable to save note attachments.");
+  }
+  return payload;
+}
+
+export async function fetchInstructorSubmissionAttachments(assignmentId) {
+  return instructorRequest(
+    `/submissions/${encodeURIComponent(assignmentId)}/attachments`,
+  );
 }

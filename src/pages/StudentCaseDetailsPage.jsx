@@ -2,22 +2,26 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import PharmacyNotesPage from "./PharmacyNotesPage";
+import NursingNotesPage from "./NursingNotesPage";
 import VitalEntryForm from "../components/VitalEntryForm";
 import VitalsDetailModal from "../components/VitalsDetailModal";
 import StudentLabOrderForm from "../components/StudentLabOrderForm";
 import LabOrderDetailModal from "../components/LabOrderDetailModal";
 import { fetchStudentVitals, createStudentVital, deleteStudentVital } from "../lib/api";
 import { fetchStudentLabOrders, updateStudentLabOrder, updateStudentLabOrderStatus, deleteStudentLabOrder } from "../lib/api";
+import { fetchStudentNoteAttachments, saveStudentNoteAttachments } from "../lib/api";
 import { fetchStudentGrading } from "../lib/api";
 import InstructorFeedback from "../components/InstructorFeedback";
 import {
   fetchStudentCases,
   fetchStudentPharmacyNotes,
+  fetchStudentNursingNotes,
   updateStudentCaseStatus,
 } from "../lib/api";
 import StudentMedicationsPage from "./StudentMedicationsPage";
 import { trainingCases } from "../lib/trainingcases";
-import { useEncounter } from "../lib/useEncounter.js";
+import { useNurseSimulation } from "../lib/useNurseSimulation";
+import ReferralsCasePage from "../components/ReferralsCasePage";
 import FrontDeskCheckInForm from "../components/FrontDeskCheckInForm.jsx";
 
 const TABS = [
@@ -194,17 +198,55 @@ export default function StudentCaseDetailPage({
     selectedCaseId;
 
   const [patient, setPatient] = useState(null);
-
-  const simulation = useEncounter(
-    mode === "training" ? null : patient?.assignment_id
-  );
+  const nurseSim = useNurseSimulation({
+    assignmentId: mode === "training" ? null : patient?.assignment_id,
+    patient,
+  });
 
   const isFrontDeskSimulation =
-    simulation.isSimulation &&
-    simulation.current?.stepKey === "front_desk_checkin";
+    nurseSim.isSimulation &&
+    nurseSim.stepKey === "front_desk_checkin";
 
   const canEditFrontDesk =
-    isFrontDeskSimulation && simulation.canEdit;
+    isFrontDeskSimulation &&
+    nurseSim.canEdit &&
+    !nurseSim.loading &&
+    !nurseSim.error;
+
+  const isSpecialistStep =
+  nurseSim.isSimulation &&
+  nurseSim.stepKey === "provider_visit";
+
+  const canEditSpecialist =
+    isSpecialistStep && nurseSim.canEdit;
+
+  const [completingSpecialist, setCompletingSpecialist] = useState(false);
+  const [specialistError, setSpecialistError] = useState("");
+  const [specialistMessage, setSpecialistMessage] = useState("");
+
+
+  async function completeSpecialistStep() {
+    if (!canEditSpecialist) return;
+
+    if (!specialistNoteSubmitted) {
+      setSpecialistError("Submit your Pharmacy note before completing this step.");
+      return;
+    }
+
+    try {
+      setCompletingSpecialist(true);
+      setSpecialistError("");
+      setSpecialistMessage("");
+
+      await nurseSim.complete();
+
+      setSpecialistMessage("Specialist step completed.");
+    } catch (error) {
+      setSpecialistError(error.message || "Unable to complete specialist step.");
+    } finally {
+      setCompletingSpecialist(false);
+    }
+  }
 
   const [tab, setTab] = useState("Overview");
   const [collapsed, setCollapsed] = useState(false);
@@ -216,6 +258,63 @@ export default function StudentCaseDetailPage({
   const [selectedVitalModal, setSelectedVitalModal] = useState(null);
   const [ordersList, setOrdersList] = useState([])
   const [selectedLabOrderModal, setSelectedLabOrderModal] = useState(null);
+
+  const [attachedVitalId, setAttachedVitalId] = useState(null);
+  const [attachedLabOrderIds, setAttachedLabOrderIds] = useState([]);
+  const [isVitalPickerOpen, setIsVitalPickerOpen] = useState(false);
+  const [isLabOrderPickerOpen, setIsLabOrderPickerOpen] = useState(false);
+  const [pickerError, setPickerError] = useState("");
+
+  const [activeNote, setActiveNote] = useState(null);
+  const [specialistNoteSubmitted, setSpecialistNoteSubmitted] =
+    useState(false);
+  const [attachmentStatus, setAttachmentStatus] = useState("");
+  const [savingAttachments, setSavingAttachments] = useState(false);
+
+  const activeNoteId = activeNote?.id ?? null;
+  const isNoteLocked = ["Pending Review", "Approved"].includes(activeNote?.status);
+
+  useEffect(() => {
+    setActiveNote(null);
+    setAttachedVitalId(null);
+    setAttachedLabOrderIds([]);
+    setPickerError("");
+    setAttachmentStatus("");
+  }, [patient?.assignment_id, tab]);
+
+  useEffect(() => {
+    if (!activeNoteId) {
+      setAttachedVitalId(null);
+      setAttachedLabOrderIds([]);
+      setAttachmentStatus("");
+      return undefined;
+    }
+
+    let active = true;
+
+    async function loadNoteAttachments() {
+      try {
+        setAttachmentStatus("");
+        const data = await fetchStudentNoteAttachments(activeNoteId);
+        if (!active) return;
+        setAttachedVitalId(data.vitalId ?? null);
+        setAttachedLabOrderIds(
+          Array.isArray(data.labOrderIds) ? data.labOrderIds : [],
+        );
+      } catch (err) {
+        if (active) {
+          console.error("Failed to load note attachments:", err);
+          setPickerError(err.message || "Unable to load note attachments.");
+        }
+      }
+    }
+
+    loadNoteAttachments();
+
+    return () => {
+      active = false;
+    };
+  }, [activeNoteId, activeNote?.status]);
 
   useEffect(() => {
     let active = true;
@@ -277,7 +376,9 @@ export default function StudentCaseDetailPage({
     async function loadNoteCount() {
       try {
         const result =
-          await fetchStudentPharmacyNotes(assignmentId);
+          user?.subrole === "Nursing"
+            ? await fetchStudentNursingNotes(assignmentId)
+            : await fetchStudentPharmacyNotes(assignmentId);
 
         const notes = Array.isArray(result)
           ? result
@@ -299,7 +400,7 @@ export default function StudentCaseDetailPage({
       window.removeEventListener("focus", loadNoteCount);
       window.removeEventListener("notes-updated", loadNoteCount);
     };
-  }, [patient?.assignment_id, tab]);
+  }, [patient?.assignment_id, tab, user?.subrole]);
 
   useEffect(() => {
     let active = true;
@@ -412,18 +513,32 @@ export default function StudentCaseDetailPage({
     );
   }
 
+  const activeChiefComplaint = nurseSim.isSimulation
+    ? nurseSim.chiefComplaintField.value
+    : patient.chief_complaint;
+
   const encounter =
     patient.encounter_status ??
     patient.starting_encounter_status ??
     "Scheduled";
 
   function frontDeskValue(field, caseValue = null) {
-    if (!simulation.isSimulation) return caseValue;
+    if (!nurseSim.isSimulation) return caseValue;
 
-
-    return simulation.valueFor("front_desk", field, caseValue).value;
+    return nurseSim.valueFor(
+      "front_desk",
+      field,
+      caseValue
+    ).value;
   }
 
+  const overviewAge = frontDeskValue(
+    "patient_age", patient.patient_age
+  );
+
+  const overviewCareTeam = frontDeskValue(
+    "care_team", patient.care_team ?? patient.careTeam
+  );
 
   const labs = sortRecent(patient.labs, [
     "collected_at",
@@ -439,13 +554,23 @@ export default function StudentCaseDetailPage({
     ? patient.referrals
     : [];
 
-  const vitals = Array.isArray(patient.vitals)
-    ? sortRecent(patient.vitals, [
+    const caseVitals = Array.isArray(patient.vitals)
+      ? sortRecent(patient.vitals, [
+          "recorded_at",
+          "measured_at",
+          "date",
+        ])[0]
+      : patient.vitals ?? patient.current_vitals;
+
+    const simulationVitals = sortRecent(vitalsList, [
       "recorded_at",
+      "created_at",
       "measured_at",
-      "date",
-    ])[0]
-    : patient.vitals ?? patient.current_vitals;
+    ])[0];
+
+    const vitals = nurseSim.isSimulation
+      ? simulationVitals ?? caseVitals
+      : caseVitals;
 
   const handleSaveVital = async (formData) => {
     try {
@@ -481,6 +606,89 @@ export default function StudentCaseDetailPage({
     await deleteStudentLabOrder(orderId);
     setOrdersList((prev) => prev.filter((o) => o.id !== orderId));
   };
+
+  const attachedVital =
+    vitalsList.find((v) => String(v.id) === String(attachedVitalId)) ?? null;
+
+  const attachedLabOrders = ordersList.filter((order) =>
+    attachedLabOrderIds.some((id) => String(id) === String(order.id)),
+  );
+
+  function normalizeTestName(name) {
+    return String(name ?? "").trim().toLowerCase();
+  }
+
+async function persistAttachments(nextVitalId, nextLabOrderIds) {
+    //console.log("[DEBUG] persistAttachments entry:", { activeNoteId, noteStatus: activeNote?.status, isNoteLocked, savingAttachments, nextVitalId, nextLabOrderIds });
+    setAttachmentStatus("");
+
+    if (!activeNoteId) {
+      setPickerError("Open or select a note first to attach vitals or lab orders.");
+      return;
+    }
+
+    if (isNoteLocked) {
+      setPickerError(
+        "This note is locked while Pending Review or Approved. Attachments cannot be changed.",
+      );
+      return;
+    }
+
+    try {
+      setSavingAttachments(true);
+      setPickerError("");
+      const saved = await saveStudentNoteAttachments(activeNoteId, {
+        vitalId: nextVitalId,
+        labOrderIds: nextLabOrderIds,
+      });
+      setAttachedVitalId(saved.vitalId ?? null);
+      setAttachedLabOrderIds(
+        Array.isArray(saved.labOrderIds) ? saved.labOrderIds : [],
+      );
+      setAttachmentStatus("Attachments saved to note.");
+    } catch (err) {
+      setPickerError(err.message || "Unable to save note attachments.");
+    } finally {
+      setSavingAttachments(false);
+    }
+  }
+
+  async function handleSelectVital(vitalId) {
+    const nextVitalId =
+      String(attachedVitalId) === String(vitalId) ? null : vitalId;
+    setIsVitalPickerOpen(false);
+    await persistAttachments(nextVitalId, attachedLabOrderIds);
+  }
+
+  async function handleToggleLabOrder(order) {
+    const exists = attachedLabOrderIds.some(
+      (id) => String(id) === String(order.id),
+    );
+
+    let nextLabOrderIds;
+    if (exists) {
+      nextLabOrderIds = attachedLabOrderIds.filter(
+        (id) => String(id) !== String(order.id),
+      );
+    } else {
+      const candidateKey = normalizeTestName(order.test_name);
+      const duplicate = attachedLabOrders.some(
+        (selected) =>
+          String(selected.id) !== String(order.id) &&
+          normalizeTestName(selected.test_name) === candidateKey,
+      );
+
+      if (candidateKey && duplicate) {
+        setPickerError(
+          `"${order.test_name.trim()}" is already selected for this submission. Remove the existing one first to avoid duplicate test names.`,
+        );
+        return;
+      }
+      nextLabOrderIds = [...attachedLabOrderIds, order.id];
+    }
+
+    await persistAttachments(attachedVitalId, nextLabOrderIds);
+  }
 
 
   const allergies = patient.allergies;
@@ -573,6 +781,7 @@ export default function StudentCaseDetailPage({
     <button
       type="button"
       className="secondary-button"
+      disabled={isFrontDeskSimulation}
       onClick={() => setTab(target)}
     >
       View All
@@ -629,6 +838,10 @@ export default function StudentCaseDetailPage({
 
       {error && <p role="alert">{error}</p>}
 
+      {nurseSim.error && (
+        <p role="alert">{nurseSim.error}</p>
+      )}
+
       {isFrontDeskSimulation && (
         <section
           className="panel data-panel"
@@ -645,17 +858,15 @@ export default function StudentCaseDetailPage({
           <p style={{ margin: "0 0 8px" }}>
             {canEditFrontDesk
               ? "Complete the patient check-in information before transferring the encounter to Nursing."
-              : "Your Front Desk step is read-only."}
+              : nurseSim.loading
+                ? "Refreshing simulation status..."
+                : "Your Front Desk step is read-only."}
           </p>
 
           <span className="status-badge">
             Step 1 of 4
           </span>
         </section>
-      )}
-
-      {simulation.error && (
-        <p role="alert">{simulation.error}</p>
       )}
 
       <div
@@ -722,39 +933,57 @@ export default function StudentCaseDetailPage({
               gap: 7,
             }}
           >
-            {TABS.map((item) => (
-              <button
-                key={item}
-                type="button"
-                className="patient-nav-button"
-                aria-current={
-                  tab === item ? "page" : undefined
-                }
-                title={item}
-                onClick={() => setTab(item)}
-                style={{
-                  width: "100%",
-                  padding: "11px 8px",
-                  textAlign: collapsed ? "center" : "left",
-                  border: `1px solid ${tab === item ? MINT : "#e5e9f0"
-                    }`,
-                  borderRadius: 9,
-                  background:
-                    tab === item ? MINT : "#f7f9fc",
-                  color:
-                    tab === item ? "#183b43" : "#53627b",
-                  fontWeight: tab === item ? 700 : 600,
-                  fontSize: 12,
-                  cursor: "pointer",
-                }}
-              >
-                {collapsed
-                  ? item[0]
-                  : item === "Notes"
-                    ? `Notes (${noteCount})`
-                    : item}
-              </button>
-            ))}
+            {TABS.map((item) => {
+              const isDisabledForNurseSim =
+              (isFrontDeskSimulation && item !== "Overview") ||
+              (nurseSim.isNurseStep &&
+                ["Labs", "Notes"].includes(item)) ||
+
+              (isSpecialistStep &&
+                ["Appointments", "Referrals", "Vitals"].includes(item));
+
+              return (
+                <button
+                  key={item}
+                  type="button"
+                  className="patient-nav-button"
+                  disabled={isDisabledForNurseSim}
+                  aria-current={
+                    tab === item ? "page" : undefined
+                  }
+                  title={
+                    isDisabledForNurseSim
+                      ? `${item} is outside your simulation step`
+                      : item
+                  }
+                  onClick={() => {
+                    if (!isDisabledForNurseSim) setTab(item);
+                  }}
+                  style={{
+                    width: "100%",
+                    padding: "11px 8px",
+                    textAlign: collapsed ? "center" : "left",
+                    border: `1px solid ${tab === item ? MINT : "#e5e9f0"
+                      }`,
+                    borderRadius: 9,
+                    background:
+                      tab === item ? MINT : "#f7f9fc",
+                    color:
+                      tab === item ? "#183b43" : "#53627b",
+                    fontWeight: tab === item ? 700 : 600,
+                    fontSize: 12,
+                    cursor: isDisabledForNurseSim ? "not-allowed" : "pointer",
+                    opacity: isDisabledForNurseSim ? 0.5 : 1,
+                  }}
+                >
+                  {collapsed
+                    ? item[0]
+                    : item === "Notes"
+                      ? `Notes (${noteCount})`
+                      : item}
+                </button>
+              );
+            })}
           </nav>
         </aside>
 
@@ -785,9 +1014,12 @@ export default function StudentCaseDetailPage({
                 }}
               >
                 Chief Complaint
+                {nurseSim.isSimulation && nurseSim.chiefComplaintField.fromCase
+                  ? " · from case file"
+                  : ""}
               </p>
               <strong style={{ fontSize: 13 }}>
-                {display(patient.chief_complaint)}
+                {display(activeChiefComplaint)}
               </strong>
             </div>
 
@@ -805,27 +1037,90 @@ export default function StudentCaseDetailPage({
                 {encounter}
               </span>
             </div>
-
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {ACTIONS[encounter] &&
               (!isFrontDeskSimulation ||
                 (canEditFrontDesk && encounter === "Scheduled")) && (
+              <button
+                type="button"
+                className="primary-button"
+                disabled={
+                  updating ||
+                  nurseSim.loading ||
+                  Boolean(nurseSim.error) ||
+                  (nurseSim.isSimulation && !nurseSim.canEdit)
+                }
+                onClick={advanceStatus}
+                style={{
+                  padding: "8px 12px",
+                  fontSize: 12,
+                  flexShrink: 0,
+                }}
+              >
+                {updating
+                  ? "Updating..."
+                  : ACTIONS[encounter]}
+              </button>
+            )}
+            { nurseSim.canEditNurse && (
                 <button
                   type="button"
                   className="primary-button"
-                  disabled={updating}
-                  onClick={advanceStatus}
+                  disabled={nurseSim.completingStep}
+                  onClick={nurseSim.completeNurseStep}
                   style={{
                     padding: "8px 12px",
                     fontSize: 12,
                     flexShrink: 0,
                   }}
                 >
-                  {updating
-                    ? "Updating..."
-                    : ACTIONS[encounter]}
+                  {nurseSim.completingStep ? "Completing..." : "Complete Step"}
                 </button>
               )}
+
+            {canEditSpecialist && (
+              <button
+                type="button"
+                className="primary-button"
+                disabled={!specialistNoteSubmitted || completingSpecialist}
+                onClick={completeSpecialistStep}
+                style={{
+                  padding: "8px 12px",
+                  fontSize: 12,
+                  fontWeight: 600,
+                }}
+              >
+                {completingSpecialist
+                  ? "Completing..."
+                  : "Complete Specialist Step"}
+              </button>
+            )}
+            </div>
+
+
           </section>
+          {nurseSim.errorMessage && (
+            <p role="alert" style={{ color: "#d9534f", marginBottom: 12 }}>
+              {nurseSim.errorMessage}
+            </p>
+          )}
+          {nurseSim.statusMessage && (
+            <p role="status" style={{ color: "#2e7665", marginBottom: 12 }}>
+              {nurseSim.statusMessage}
+            </p>
+          )}
+
+          {specialistError && (
+            <p role="alert" style={{ color: "#d9534f" }}>
+              {specialistError}
+            </p>
+          )}
+
+          {specialistMessage && (
+            <p role="status" style={{ color: "#198754" }}>
+              {specialistMessage}
+            </p>
+          )}
 
           {tab === "Overview" && (
             <>
@@ -838,327 +1133,578 @@ export default function StudentCaseDetailPage({
                 </h2>
               </div>
 
-              {isFrontDeskSimulation &&
-                !simulation.loading &&
-                !simulation.error && (
-                  <FrontDeskCheckInForm
-                    key={patient.assignment_id}
-                    patient={patient}
-                    simulation={simulation}
-                    encounterStatus={encounter}
-                  />
-                )}
+              {nurseSim.isNurseStep && (
+                <form
+                  onSubmit={nurseSim.saveNurseAllergiesAndHistory}
+                  className="panel data-panel"
+                  style={{ padding: 16, marginBottom: 16 }}
+                >
+                  <div
+                    className="case-section-heading"
+                    style={{ marginBottom: 12 }}
+                  >
+                    <h3 style={{ margin: 0, fontSize: 17 }}>
+                      Nurse Allergies &amp; Medical History
+                    </h3>
+                    {(nurseSim.allergiesField.fromCase ||
+                      nurseSim.medicalHistoryField.fromCase) && (
+                      <span className="status-badge">from case file</span>
+                    )}
+                  </div>
+
+                  <div style={{ display: "grid", gap: 12 }}>
+                    <label
+                      style={{
+                        display: "grid",
+                        gap: 4,
+                        fontSize: 12,
+                        fontWeight: 600,
+                      }}
+                    >
+                      Allergies (comma-separated)
+                      <input
+                        type="text"
+                        value={nurseSim.allergiesInput}
+                        disabled={
+                          !nurseSim.canEditNurse ||
+                          nurseSim.savingAllergiesHistory
+                        }
+                        onChange={(e) =>
+                          nurseSim.setAllergiesInput(e.target.value)
+                        }
+                        placeholder="e.g., Penicillin, Sulfa"
+                        style={{
+                          padding: 8,
+                          borderRadius: 6,
+                          border: "1px solid #ccc",
+                        }}
+                      />
+                    </label>
+
+                    <label
+                      style={{
+                        display: "grid",
+                        gap: 4,
+                        fontSize: 12,
+                        fontWeight: 600,
+                      }}
+                    >
+                      Medical History Notes
+                      <textarea
+                        rows={2}
+                        value={nurseSim.medicalHistoryInput}
+                        disabled={
+                          !nurseSim.canEditNurse ||
+                          nurseSim.savingAllergiesHistory
+                        }
+                        onChange={(e) =>
+                          nurseSim.setMedicalHistoryInput(e.target.value)
+                        }
+                        placeholder="Document relevant past medical history"
+                        style={{
+                          padding: 8,
+                          borderRadius: 6,
+                          border: "1px solid #ccc",
+                        }}
+                      />
+                    </label>
+
+                    {nurseSim.canEditNurse && (
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "flex-end",
+                        }}
+                      >
+                        <button
+                          type="submit"
+                          className="primary-button"
+                          disabled={nurseSim.savingAllergiesHistory}
+                        >
+                          {nurseSim.savingAllergiesHistory
+                            ? "Saving..."
+                            : "Save Allergies & History"}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </form>
+              )}
+
+              {isFrontDeskSimulation && (
+                <FrontDeskCheckInForm
+                  key={patient.assignment_id}
+                  patient={patient}
+                  simulation={{
+                    ...nurseSim,
+                    canEdit: canEditFrontDesk,
+                  }}
+                  encounterStatus={encounter}
+                />
+              )}
 
               <div className="clinical-summary-grid">
-                <Card title="Demographics">
-                  <dl className="detail-form-grid">
-                    <Row
-                      label="Age"
-                      value={frontDeskValue("patient_age", patient.patient_age)}
-                    />
-                    <Row
-                      label="Sex"
-                      value={frontDeskValue("patient_sex", patient.patient_sex)}
-                    />
-                    <Row
-                      label="Date of Birth"
-                      value={frontDeskValue("date_of_birth", patient.date_of_birth ?? patient.dob)}
-                    />
-                  </dl>
-                </Card>
-
-                <Card title="Contact Information">
-                  <dl className="detail-form-grid">
-                    <Row
-                      label="Phone"
-                      value={frontDeskValue("phone", patient.phone) ?? frontDeskValue("phone_number", patient.phone_number) ?? patient.phone ?? patient.phone_number}
-                    />
-                    <Row
-                      label="Address"
-                      value={frontDeskValue("address", patient.address)}
-                    />
-                    <Row
-                      label="Careflow ID"
-                      value={
-                        patient.careflow_id ??
-                        patient.careflowId
-                      }
-                    />
-                    <Row
-                      label="MRN"
-                      value={
-                        patient.mrn ??
-                        patient.medical_record_number
-                      }
-                    />
-                  </dl>
-                </Card>
-
-                {simulation.isSimulation && (
-                  <Card title="Insurance Information">
+                <div className="overview-column">
+                  <Card title="Demographics">
                     <dl className="detail-form-grid">
                       <Row
-                        label="Insurance Provider"
-                        value={frontDeskValue(
-                          "insurance_provider",
-                          patient.insurance_provider
-                        )}
-                      />
-
-                      <Row
-                        label="Member ID"
-                        value={frontDeskValue(
-                          "insurance_member_id",
-                          patient.insurance_member_id
-                        )}
-                      />
-
-                      <Row
-                        label="Group Number"
-                        value={frontDeskValue(
-                          "insurance_group_number",
-                          patient.insurance_group_number
-                        )}
-                      />
-                    </dl>
-                  </Card>
-                )}
-
-                {simulation.isSimulation && (
-                  <Card title="Reason for Visit">
-                    <Value
-                      value={frontDeskValue(
-                        "reason_for_visit",
-                        patient.chief_complaint
-                      )}
-                    />
-                  </Card>
-                )}
-
-                <Card
-                  title="Medical History & Diagnoses"
-                  fullWidth
-                >
-                  <div className="medical-history-grid">
-                    <div>
-                      <h3 className="clinical-subheading">
-                        Medical History
-                      </h3>
-                      <Value value={medicalHistory} />
-                    </div>
-
-                    <div>
-                      <h3 className="clinical-subheading">
-                        Diagnoses
-                      </h3>
-                      <Value
+                        label="Age"
                         value={
-                          patient.diagnoses ??
-                          patient.diagnosis
+                          overviewAge != null
+                            ? `${overviewAge} years`
+                            : null
                         }
                       />
-                    </div>
 
-                    <div>
-                      <h3 className="clinical-subheading">
-                        Surgical History
-                      </h3>
-                      <Value
-                        value={patient.surgical_history}
-                      />
-                    </div>
-                  </div>
-                </Card>
-
-                <Card title="Allergies">
-                  {hasAllergyGroups ? (
-                    <dl className="detail-form-grid">
-                      {Object.entries(allergyGroups).map(
-                        ([label, value]) => (
-                          <Row
-                            key={label}
-                            label={label}
-                            value={value}
-                          />
-                        )
-                      )}
-                    </dl>
-                  ) : (
-                    <Value value={allergies} />
-                  )}
-                </Card>
-
-                <Card
-                  title="Current Medications"
-                  action={viewAll("Medications")}
-                >
-                  <Value value={patient.medications} />
-                </Card>
-
-                <Card title="Current Vitals">
-                  {vitals ? (
-                    <>
-                      <dl className="detail-form-grid">
-                        {vitalFields.map(([label, value]) => (
-                          <Row
-                            key={label}
-                            label={label}
-                            value={value}
-                          />
-                        ))}
-                      </dl>
-                      <p className="case-help-text">
-                        Last recorded:{" "}
-                        {formatDate(
-                          vitals.recorded_at ??
-                          vitals.measured_at ??
-                          vitals.date
-                        )}
-                      </p>
-                    </>
-                  ) : (
-                    <p className="case-help-text">
-                      No vitals recorded.
-                    </p>
-                  )}
-                </Card>
-
-                <Card
-                  title="Recent Labs"
-                  action={viewAll("Labs")}
-                >
-                  {labs.length ? (
-                    <dl className="detail-form-grid">
-                      {labs.slice(0, 5).map((lab, index) => (
-                        <Row
-                          key={lab.id ?? index}
-                          label={
-                            lab.test_name ?? lab.name ?? "Lab"
-                          }
-                          value={`${display(
-                            lab.result ?? lab.value
-                          )} ${lab.unit || ""}`}
-                        />
-                      ))}
-                    </dl>
-                  ) : (
-                    <p className="case-help-text">
-                      No structured labs recorded.
-                    </p>
-                  )}
-
-                  {patient.results && (
-                    <dl>
                       <Row
-                        label="Existing Clinical Results"
-                        value={patient.results}
+                        label="Sex"
+                        value={frontDeskValue(
+                          "patient_sex", patient.patient_sex
+                        )}
+                      />
+
+                      <Row
+                        label="Date of Birth"
+                        value={frontDeskValue(
+                          "date_of_birth",
+                          formatDate(patient.date_of_birth ?? patient.dob)
+                        )}
                       />
                     </dl>
-                  )}
-                </Card>
+                  </Card>
 
-                <Card title="Care Team">
-                  <Value
-                    value={frontDeskValue("care_team", patient.care_team ?? patient.careTeam)}
-                  />
-                </Card>
+                  <Card title="Medical History & Diagnoses">
+                    <div className="overview-record-list">
+                      <div className="overview-record">
+                        <strong>
+                          Medical History &amp; Active Conditions
+                          {nurseSim.isSimulation &&
+                          nurseSim.medicalHistoryField.fromCase
+                            ? " · from case file"
+                            : ""}
+                        </strong>
 
-                <Card
-                  title="Next Appointment"
-                  action={viewAll("Appointments")}
-                >
-                  {nextAppointment ? (
-                    typeof nextAppointment === "object" ? (
-                      <dl className="detail-form-grid">
-                        <Row
-                          label="Appointment"
+                        <Value
                           value={
-                            nextAppointment.title ??
-                            nextAppointment.type ??
-                            nextAppointment.reason ??
-                            "Appointment"
+                            nurseSim.isSimulation
+                              ? nurseSim.medicalHistoryField.value
+                              : patient.medical_history ??
+                                patient.history ??
+                                patient.diagnoses
                           }
                         />
+                      </div>
+
+                      <div className="overview-record">
+                        <strong>Surgical History</strong>
+
+                        <span className="overview-record-secondary">
+                          <Value value={patient.surgical_history} />
+                        </span>
+                      </div>
+                    </div>
+                  </Card>
+
+                  <Card
+                    title="Current Medications"
+                    action={viewAll("Medications")}
+                  >
+                    {Array.isArray(patient.medications) &&
+                    patient.medications.length > 0 ? (
+                      <div className="overview-record-list">
+                        {patient.medications.map((medication, index) => {
+                          const text = String(medication);
+
+                          const match = text.match(
+                            /^(.*?\d+(?:\.\d+)?\s*(?:mcg|mg|g|mL|units?))\s+(.*)$/i
+                          );
+
+                          return (
+                            <div className="overview-record" key={index}>
+                              <strong>
+                                {match ? match[1] : text}
+                              </strong>
+
+                              {match && (
+                                <span className="overview-record-secondary">
+                                  {match[2]}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <Value value={patient.medications} />
+                    )}
+                  </Card>
+
+                  <Card title="Clinical Updates">
+                    {Array.isArray(patient.clinical_updates) &&
+                    patient.clinical_updates.length > 0 ? (
+                      <div className="overview-record-list">
+                        {sortRecent(patient.clinical_updates, [
+                          "created_at",
+                          "date",
+                        ]).map((update, index) => (
+                          <div
+                            className="overview-record"
+                            key={update.id ?? index}
+                          >
+                            <div className="clinical-update-meta">
+                              <span className="clinical-update-type">
+                                {String(update.type ?? update.update_type ?? "Update")
+                                  .replaceAll("_", " ")}
+                              </span>
+
+                              <span className="overview-record-secondary">
+                                {formatDate(update.created_at ?? update.date)}
+                              </span>
+                            </div>
+
+                            <strong>{update.title || "Clinical Update"}</strong>
+
+                            <p className="clinical-update-content">
+                              {update.content}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="case-help-text">
+                        No clinical updates recorded.
+                      </p>
+                    )}
+                  </Card>
+
+                  <Card
+                    title="Referrals"
+                    action={
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={isFrontDeskSimulation}
+                        onClick={() => setTab("Referrals")}
+                      >
+                        View All
+                      </button>
+                    }
+                  >
+                    {referrals.length > 0 ? (
+                      <div className="overview-record-list">
+                        {referrals.map((referral, index) => (
+                          <div
+                            className="overview-record"
+                            key={referral.id ?? index}
+                          >
+                            <div className="overview-referral-header">
+                              <strong>
+                                {referral.specialty || "Specialty not recorded"}
+                              </strong>
+
+                              <span className="clinical-update-type">
+                                {referral.status || "Unknown status"}
+                              </span>
+                            </div>
+
+                            <p className="clinical-update-content">
+                              {referral.reason || "No reason recorded."}
+                            </p>
+
+                            {(referral.referred_date ||
+                              referral.created_at ||
+                              referral.date) && (
+                              <span className="overview-record-secondary">
+                                Referred:{" "}
+                                {formatDate(
+                                  referral.referred_date ??
+                                  referral.created_at ??
+                                  referral.date
+                                )}
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="case-help-text">
+                        No referrals recorded.
+                      </p>
+                    )}
+                  </Card>
+                </div>
+
+                <div className="overview-column">
+                  <Card title="Contact Information">
+                    <dl className="detail-form-grid">
+                      <Row
+                        label="Phone"
+                        value={frontDeskValue(
+                          "phone",
+                          patient.phone ?? patient.phone_number
+                        )}
+                      />
+
+                      <Row
+                        label="Address"
+                        value={frontDeskValue("address", patient.address)}
+                      />
+                    </dl>
+                  </Card>
+
+                  {nurseSim.isSimulation && (
+                    <Card title="Insurance Information">
+                      <dl className="detail-form-grid">
                         <Row
-                          label="Date"
-                          value={formatDate(
-                            nextAppointment.scheduled_at ??
-                            nextAppointment.appointment_date ??
-                            nextAppointment.date
+                          label="Insurance Provider"
+                          value={frontDeskValue(
+                            "insurance_provider",
+                            patient.insurance_provider
                           )}
                         />
                         <Row
-                          label="Reason"
-                          value={nextAppointment.reason}
+                          label="Member ID"
+                          value={frontDeskValue(
+                            "insurance_member_id",
+                            patient.insurance_member_id
+                          )}
                         />
                         <Row
-                          label="Location"
-                          value={nextAppointment.location}
-                        />
-                        <Row
-                          label="Status"
-                          value={nextAppointment.status}
-                        />
-                        <Row
-                          label="Provider"
-                          value={nextAppointment.provider}
+                          label="Group Number"
+                          value={frontDeskValue(
+                            "insurance_group_number",
+                            patient.insurance_group_number
+                          )}
                         />
                       </dl>
-                    ) : (
-                      <Value value={nextAppointment} />
-                    )
-                  ) : (
-                    <p className="case-help-text">
-                      No upcoming appointment.
-                    </p>
+                    </Card>
                   )}
-                </Card>
 
-                <Card title="Clinical Updates">
-                  <Value
-                    value={
-                      patient.clinical_updates ??
-                      patient.clinicalUpdates
+                  {nurseSim.isSimulation && (
+                    <Card title="Reason for Visit">
+                      <Value
+                        value={frontDeskValue(
+                          "reason_for_visit",
+                          patient.chief_complaint
+                        )}
+                      />
+                    </Card>
+                  )}
+
+                  <Card
+                    title="Allergies"
+                    action={
+                      nurseSim.isSimulation &&
+                      nurseSim.allergiesField.fromCase ? (
+                        <span className="status-badge">from case file</span>
+                      ) : null
                     }
-                  />
-                </Card>
+                  >
+                    {(() => {
+                      const activeAllergies = nurseSim.isSimulation
+                        ? nurseSim.allergiesField.value
+                        : patient.allergies;
 
-                <Card
-                  title="Referrals"
-                  action={viewAll("Referrals")}
-                >
-                  {referrals.length ? (
-                    <dl className="detail-form-grid">
-                      {referrals
-                        .slice(0, 3)
-                        .map((referral, index) => (
+                      if (Array.isArray(activeAllergies) && activeAllergies.length > 0) {
+                        return (
+                          <div className="overview-record-list">
+                            {activeAllergies.map((allergy, index) => {
+                              const text =
+                                typeof allergy === "string"
+                                  ? allergy
+                                  : allergy?.name ||
+                                    allergy?.substance ||
+                                    JSON.stringify(allergy);
+
+                              const match = text.match(
+                                /^(.*?)\s*[–—-]\s*(.*?)\s*\((.*?)\)$/
+                              );
+
+                              const name = match ? match[1] : text;
+                              const reaction = match ? match[2] : null;
+                              const severity = match ? match[3] : null;
+
+                              return (
+                                <div className="overview-record" key={index}>
+                                  <div className="overview-referral-header">
+                                    <strong>{name}</strong>
+
+                                    {severity && (
+                                      <span
+                                        className={`allergy-severity ${severity.toLowerCase()}`}
+                                      >
+                                        {severity}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  {reaction && (
+                                    <span className="overview-record-secondary">
+                                      {reaction}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      }
+
+                      return <Value value={activeAllergies} />;
+                    })()}
+                  </Card>
+
+                  <Card title="Current Vitals">
+                    {vitals ? (
+                      <>
+                        <dl className="detail-form-grid">
+                          {vitalFields.map(([label, value]) => (
+                            <Row
+                              key={label}
+                              label={label}
+                              value={value}
+                            />
+                          ))}
+                        </dl>
+                        <p className="case-help-text">
+                          Last recorded:{" "}
+                          {formatDate(
+                            vitals.recorded_at ??
+                            vitals.measured_at ??
+                            vitals.date
+                          )}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="case-help-text">
+                        No vitals recorded.
+                      </p>
+                    )}
+                  </Card>
+
+                  <Card
+                    title="Recent Labs"
+                    action={viewAll("Labs")}
+                  >
+                    {labs.length ? (
+                      <dl className="detail-form-grid">
+                        {labs.slice(0, 5).map((lab, index) => (
                           <Row
-                            key={referral.id ?? index}
+                            key={lab.id ?? index}
                             label={
-                              referral.specialty ?? "Referral"
+                              lab.test_name ?? lab.name ?? "Lab"
                             }
-                            value={
-                              referral.reason ??
-                              referral.status
-                            }
+                            value={`${display(
+                              lab.result ?? lab.value
+                            )} ${lab.unit || ""}`}
                           />
                         ))}
-                    </dl>
-                  ) : (
-                    <p className="case-help-text">
-                      No referrals recorded.
-                    </p>
-                  )}
-                </Card>
+                      </dl>
+                    ) : (
+                      <p className="case-help-text">
+                        No structured labs recorded.
+                      </p>
+                    )}
+
+                    {patient.results && (
+                      <dl>
+                      </dl>
+                    )}
+                  </Card>
+
+                  <Card title="Care Team">
+                    {Array.isArray(overviewCareTeam) &&
+                    overviewCareTeam.length > 0 ? (
+                      <div className="overview-record-list">
+                        {overviewCareTeam.map((provider, index) => (
+                          <div
+                            className="overview-record"
+                            key={provider.id ?? index}
+                          >
+                            <strong>{provider.name}</strong>
+
+                            <span className="overview-record-secondary">
+                              {provider.specialty || "Specialty not recorded"}
+                            </span>
+
+                            {provider.is_primary && (
+                              <span className="overview-primary-provider">
+                                Primary Provider
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <Value value={overviewCareTeam} />
+                    )}
+                  </Card>
+
+                  <Card
+                    title="Next Appointment"
+                    action={viewAll("Appointments")}
+                  >
+                    {nextAppointment ? (
+                      typeof nextAppointment === "object" ? (
+                        <dl className="detail-form-grid">
+                          <Row
+                            label="Appointment"
+                            value={
+                              nextAppointment.title ??
+                              nextAppointment.type ??
+                              nextAppointment.reason ??
+                              "Appointment"
+                            }
+                          />
+                          <Row
+                            label="Date"
+                            value={formatDate(
+                              nextAppointment.scheduled_at ??
+                              nextAppointment.appointment_date ??
+                              nextAppointment.date
+                            )}
+                          />
+                          <Row
+                            label="Reason"
+                            value={nextAppointment.reason}
+                          />
+                          <Row
+                            label="Location"
+                            value={nextAppointment.location}
+                          />
+                          <Row
+                            label="Status"
+                            value={nextAppointment.status}
+                          />
+                          <Row
+                            label="Provider"
+                            value={nextAppointment.provider}
+                          />
+                        </dl>
+                      ) : (
+                        <Value value={nextAppointment} />
+                      )
+                    ) : (
+                      <p className="case-help-text">
+                        No upcoming appointment.
+                      </p>
+                    )}
+                  </Card>
+                </div>
               </div>
             </>
           )}
+
 
           {tab === "Medications" && (
             <StudentMedicationsPage
               patient={patient}
               medications={patient.medications}
               assignmentId={patient.assignment_id}
+              isSimulation={nurseSim.isSimulation}
+              canEdit={nurseSim.canEditNurse}
+              savedReconciliation={nurseSim.medReconField.value}
+              onSaveReconciliation={nurseSim.saveNurseSection}
             />
           )}
 
@@ -1195,10 +1741,72 @@ export default function StudentCaseDetailPage({
 
           {tab === "Vitals" && (
             <div>
-              <VitalEntryForm
-                patientAge={patient.patient_age}
-                onSubmitVital={handleSaveVital}
-              />
+              {nurseSim.isNurseStep && (
+                <form
+                  onSubmit={nurseSim.saveNurseIntake}
+                  className="panel data-panel"
+                  style={{ padding: 16, marginBottom: 16 }}
+                >
+                  <div className="case-section-heading" style={{ marginBottom: 12 }}>
+                    <h2 style={{ margin: 0, fontSize: 18 }}>
+                      Chief Complaint &amp; Symptoms (Nurse Step)
+                    </h2>
+                    {nurseSim.chiefComplaintField.fromCase && (
+                      <span className="status-badge">from case file</span>
+                    )}
+                  </div>
+
+                  <div style={{ display: "grid", gap: 12 }}>
+                    <label style={{ display: "grid", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                      Chief Complaint *
+                      <input
+                        type="text"
+                        value={nurseSim.chiefComplaintInput}
+                        disabled={!nurseSim.canEdit || nurseSim.savingIntake}
+                        onChange={(e) => nurseSim.setChiefComplaintInput(e.target.value)}
+                        placeholder="Enter chief complaint"
+                        style={{ padding: 8, borderRadius: 6, border: "1px solid #ccc" }}
+                      />
+                    </label>
+
+                    <label style={{ display: "grid", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                      Symptoms
+                      <textarea
+                        rows={2}
+                        value={nurseSim.symptomsInput}
+                        disabled={!nurseSim.canEdit || nurseSim.savingIntake}
+                        onChange={(e) => nurseSim.setSymptomsInput(e.target.value)}
+                        placeholder="Document reported symptoms"
+                        style={{ padding: 8, borderRadius: 6, border: "1px solid #ccc" }}
+                      />
+                    </label>
+
+                    {nurseSim.canEdit && (
+                      <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                        <button
+                          type="submit"
+                          className="primary-button"
+                          disabled={nurseSim.savingIntake}
+                        >
+                          {nurseSim.savingIntake
+                            ? "Saving..."
+                            : "Save Chief Complaint & Symptoms"}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </form>
+              )}
+
+              {(!nurseSim.isSimulation || nurseSim.canEditNurse) && (
+                <VitalEntryForm
+                  patientAge={patient.patient_age}
+                  onSubmitVital={handleSaveVital}
+                />
+              )}
+
+
+
               <Card title="Historical Vitals">
                 <p className="case-help-text" style={{ marginBottom: 12 }}>Click any row to inspect full measurements and clinical warnings.</p>
                 <div style={{ cursor: "pointer" }}>
@@ -1224,7 +1832,11 @@ export default function StudentCaseDetailPage({
                   vital={selectedVitalModal}
                   patientAge={patient.patient_age}
                   onClose={() => setSelectedVitalModal(null)}
-                  onDelete={handleDeleteVital}
+                  onDelete={
+                    !nurseSim.isSimulation || nurseSim.canEditNurse
+                      ? handleDeleteVital
+                      : undefined
+                  }
                 />
               )}
             </div>
@@ -1233,85 +1845,543 @@ export default function StudentCaseDetailPage({
           {tab === "Notes" && (
             <>
               <InstructorFeedback grading={grading} />
-              <PharmacyNotesPage
-                selectedCaseId={patient.id}
-                user={user}
-                onNavigate={onNavigate}
-                embedded
-              />
+
+              {user?.subrole === "Nursing" ? (
+                <NursingNotesPage
+                  selectedCaseId={patient.id}
+                  user={user}
+                  onNavigate={onNavigate}
+                  embedded
+                />
+              ) : (
+                <PharmacyNotesPage
+                  selectedCaseId={patient.id}
+                  user={user}
+                  onNavigate={onNavigate}
+                  onSelectNote={setActiveNote}
+                  onSubmissionStatusChange={setSpecialistNoteSubmitted}
+                  simulationReadOnly={
+                    nurseSim.isSimulation && !canEditSpecialist
+                  }
+                  nursingHandoff={
+                    nurseSim.isSimulation
+                      ? nurseSim.sharedData?.nurse ?? null
+                      : null
+                  }
+                  embedded
+                />
+              )}
+
+              {activeNoteId && (
+              <Card
+                title="Submission Attachments (Vitals & Lab Orders)"
+                fullWidth
+                action={
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={isNoteLocked || savingAttachments}
+                      onClick={() => {
+                        setPickerError("");
+                        setAttachmentStatus("");
+                        setIsVitalPickerOpen(true);
+                      }}
+                    >
+                      {attachedVital
+                        ? "Change Vital Entry"
+                        : "Select Vital Entry (Optional)"}
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={isNoteLocked || savingAttachments}
+                      onClick={() => {
+                        setPickerError("");
+                        setAttachmentStatus("");
+                        setIsLabOrderPickerOpen(true);
+                      }}
+                    >
+                      Select Lab Orders (Optional)
+                    </button>
+                  </div>
+                }
+              >
+
+                {!activeNoteId && (
+                  <p className="case-help-text" style={{ marginTop: 0 }}>
+                    Create or select a note above to save vitals or lab orders to that note.
+                  </p>
+                )}
+
+                {isNoteLocked && (
+                  <p className="case-help-text" style={{ marginTop: 0 }}>
+                    This note is {activeNote?.status}. Attachments are locked unless returned for revision.
+                  </p>
+                )}
+
+                {pickerError && (
+                  <p role="alert" style={{ color: "#d9534f", fontSize: 13, marginTop: 0 }}>
+                    {pickerError}
+                  </p>
+                )}
+
+                {attachmentStatus && (
+                  <p role="status" style={{ color: "#2e7665", fontSize: 13, marginTop: 0 }}>
+                    {attachmentStatus}
+                  </p>
+                )}
+
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+                    gap: 16,
+                  }}
+                >
+                  <div
+                    style={{
+                      border: "1px solid #e5e9f0",
+                      borderRadius: 10,
+                      padding: 14,
+                      background: "#f9fbff",
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        marginBottom: 8,
+                      }}
+                    >
+                      <strong style={{ fontSize: 13 }}>Attached Vital Entry (Max 1)</strong>
+                      {attachedVital && (
+                        <button
+                          type="button"
+                          className="text-button text-button--danger"
+                          disabled={isNoteLocked || savingAttachments || !activeNoteId}
+                          onClick={() => persistAttachments(null, attachedLabOrderIds)}
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                    {attachedVital ? (
+                      <p className="case-help-text" style={{ margin: 0 }}>
+                        {formatDate(attachedVital.recorded_at ?? attachedVital.created_at)} —{" "}
+                        {attachedVital.systolic && attachedVital.diastolic
+                          ? `BP ${attachedVital.systolic}/${attachedVital.diastolic} mmHg`
+                          : "BP N/A"}
+                        {attachedVital.heart_rate ? `, HR ${attachedVital.heart_rate} bpm` : ""}
+                        {attachedVital.spo2 ? `, SpO2 ${attachedVital.spo2}%` : ""}
+                      </p>
+                    ) : (
+                      <p className="case-help-text" style={{ margin: 0 }}>
+                        No vital entry selected.
+                      </p>
+                    )}
+                  </div>
+
+                  <div
+                    style={{
+                      border: "1px solid #e5e9f0",
+                      borderRadius: 10,
+                      padding: 14,
+                      background: "#f9fbff",
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        marginBottom: 8,
+                      }}
+                    >
+                      <strong style={{ fontSize: 13 }}>
+                        Attached Lab Orders ({attachedLabOrders.length})
+                      </strong>
+                      {attachedLabOrders.length > 0 && (
+                        <button
+                          type="button"
+                          className="text-button text-button--danger"
+                          disabled={isNoteLocked || savingAttachments || !activeNoteId}
+                          onClick={() => persistAttachments(attachedVitalId, [])}
+                        >
+                          Clear all
+                        </button>
+                      )}
+                    </div>
+                    {attachedLabOrders.length > 0 ? (
+                      <ul style={{ margin: 0, paddingLeft: 18 }}>
+                        {attachedLabOrders.map((order) => (
+                          <li
+                            key={order.id}
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              gap: 8,
+                              marginBottom: 6,
+                              fontSize: 13,
+                            }}
+                          >
+                            <span>
+                              <strong>{order.test_name}</strong>{" "}
+                              <span className="case-help-text">
+                                ({order.category || "General"} · {order.priority || "Routine"})
+                              </span>
+                            </span>
+                            <button
+                              type="button"
+                              className="text-button text-button--danger"
+                              disabled={isNoteLocked || savingAttachments || !activeNoteId}
+                              onClick={() =>
+                                persistAttachments(
+                                  attachedVitalId,
+                                  attachedLabOrderIds.filter(
+                                    (id) => String(id) !== String(order.id),
+                                  ),
+                                )
+                              }
+                            >
+                              Remove
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="case-help-text" style={{ margin: 0 }}>
+                        No lab orders selected.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </Card>
+              )}
+
+              {isVitalPickerOpen && (
+                <div
+                  style={{
+                    position: "fixed",
+                    inset: 0,
+                    width: "100%",
+                    height: "100%",
+                    overflowX: "hidden",
+                    boxSizing: "border-box",
+                    background: "rgba(0, 0, 0, 0.5)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    padding: 16,
+                    zIndex: 1000,
+                  }}
+                >
+                  <div
+                    className="panel data-panel"
+                    style={{
+                      width: "100%",
+                      maxWidth: 560,
+                      padding: 24,
+                      background: "#fff",
+                      borderRadius: 12,
+                      maxHeight: "85vh",
+                      overflowY: "auto",
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        marginBottom: 12,
+                      }}
+                    >
+                      <h2 style={{ margin: 0, fontSize: 18 }}>Select Vital Entry (Choose 1)</h2>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => setIsVitalPickerOpen(false)}
+                        style={{ padding: "4px 8px" }}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <p className="case-help-text" style={{ marginBottom: 12 }}>
+                      Condensed case vitals list. Selecting a vital replaces any previously chosen vital.
+                    </p>
+
+                    {vitalsList.length === 0 ? (
+                      <p className="case-help-text">No vitals recorded for this case yet.</p>
+                    ) : (
+                      <div style={{ display: "grid", gap: 8, marginBottom: 16 }}>
+                        {vitalsList.map((vital) => {
+                          const isSelected = String(vital.id) === String(attachedVitalId);
+                          return (
+                            <div
+                              key={vital.id}
+                              style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                gap: 12,
+                                padding: 12,
+                                borderRadius: 8,
+                                border: `1px solid ${isSelected ? MINT : "#e2e8f0"}`,
+                                background: isSelected ? "#eefcf8" : "#fff",
+                              }}
+                            >
+                              <div style={{ fontSize: 13 }}>
+                                <strong>
+                                  {formatDate(vital.recorded_at ?? vital.created_at)}
+                                </strong>
+                                <div className="case-help-text">
+                                  BP:{" "}
+                                  {vital.systolic && vital.diastolic
+                                    ? `${vital.systolic}/${vital.diastolic}`
+                                    : "—"}{" "}
+                                  | HR: {vital.heart_rate ?? "—"} | SpO2:{" "}
+                                  {vital.spo2 ?? "—"}% | Temp: {vital.temperature ?? "—"}°F
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                className={isSelected ? "secondary-button" : "primary-button"}
+                                disabled={savingAttachments}
+                                onClick={() => handleSelectVital(vital.id)}
+                              >
+                                {isSelected ? "Selected" : "Select"}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                      {attachedVitalId != null && (
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={savingAttachments}
+                          onClick={async () => {
+                            setIsVitalPickerOpen(false);
+                            await persistAttachments(null, attachedLabOrderIds);
+                          }}
+                        >
+                          Clear Selection
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => setIsVitalPickerOpen(false)}
+                      >
+                        Close
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {isLabOrderPickerOpen && (
+                <div
+                  style={{
+                    position: "fixed",
+                    inset: 0,
+                    width: "100%",
+                    height: "100%",
+                    overflowX: "hidden",
+                    boxSizing: "border-box",
+                    background: "rgba(0, 0, 0, 0.5)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    padding: 16,
+                    zIndex: 1000,
+                  }}
+                >
+                  <div
+                    className="panel data-panel"
+                    style={{
+                      width: "100%",
+                      maxWidth: 600,
+                      padding: 24,
+                      background: "#fff",
+                      borderRadius: 12,
+                      maxHeight: "85vh",
+                      overflowY: "auto",
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        marginBottom: 12,
+                      }}
+                    >
+                      <h2 style={{ margin: 0, fontSize: 18 }}>
+                        Select Lab Orders ({attachedLabOrderIds.length} selected)
+                      </h2>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => {
+                          setPickerError("");
+                          setIsLabOrderPickerOpen(false);
+                        }}
+                        style={{ padding: "4px 8px" }}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <p className="case-help-text" style={{ marginBottom: 12 }}>
+                      Select one or more lab orders with distinct test names.
+                    </p>
+
+                    {pickerError && (
+                      <p role="alert" style={{ color: "#d9534f", fontSize: 13, marginBottom: 12 }}>
+                        {pickerError}
+                      </p>
+                    )}
+
+                    {ordersList.length === 0 ? (
+                      <p className="case-help-text">No lab orders available for this case yet.</p>
+                    ) : (
+                      <div style={{ display: "grid", gap: 8, marginBottom: 16 }}>
+                        {ordersList.map((order) => {
+                          const isChecked = attachedLabOrderIds.some(
+                            (id) => String(id) === String(order.id),
+                          );
+                          return (
+                            <label
+                              key={order.id}
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: 12,
+                                padding: 12,
+                                borderRadius: 8,
+                                border: `1px solid ${isChecked ? MINT : "#e2e8f0"}`,
+                                background: isChecked ? "#eefcf8" : "#fff",
+                                cursor: "pointer",
+                              }}
+                            >
+                              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  disabled={savingAttachments}
+                                  onChange={() => handleToggleLabOrder(order)}
+                                />
+                                <div>
+                                  <strong style={{ fontSize: 13 }}>{order.test_name}</strong>
+                                  <div className="case-help-text">
+                                    {order.category || "General"} · {order.priority || "Routine"} ·{" "}
+                                    {order.status || "Draft"}
+                                  </div>
+                                </div>
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                      <button
+                        type="button"
+                        className="primary-button"
+                        onClick={() => {
+                          setPickerError("");
+                          setIsLabOrderPickerOpen(false);
+                        }}
+                      >
+                        Done
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </>
           )}
 
+
           {tab === "Appointments" && (
-            <Card title="Appointments">
-              <DataTable
-                rows={appointments}
-                columns={[
-                  [
-                    "Appointment",
-                    (item) =>
-                      item.title ??
-                      item.type ??
-                      item.reason ??
-                      "Appointment",
-                  ],
-                  [
-                    "Date",
-                    (item) =>
-                      formatDate(
-                        item.scheduled_at ??
-                        item.appointment_date ??
-                        item.date
-                      ),
-                  ],
-                  [
-                    "Reason",
-                    (item) => display(item.reason),
-                  ],
-                  [
-                    "Location",
-                    (item) => display(item.location),
-                  ],
-                  [
-                    "Provider",
-                    (item) => display(item.provider),
-                  ],
-                  [
-                    "Status",
-                    (item) => display(item.status),
-                  ],
-                ]}
-              />
+            <Card title="Appointments" fullWidth>
+              {appointments.length > 0 ? (
+                <div className="student-appointments-wrapper">
+                  <table className="student-appointments-table">
+                    <thead>
+                      <tr>
+                        <th>Reason for Visit</th>
+                        <th>Date</th>
+                        <th>Provider</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+
+                    <tbody>
+                      {sortRecent(appointments, [
+                        "appointment_date",
+                        "scheduled_at",
+                        "date",
+                      ]).map((appointment, index) => (
+                        <tr key={appointment.id ?? index}>
+                          <td className="appointment-reason">
+                            {appointment.reason ||
+                              appointment.title ||
+                              "Not recorded"}
+                          </td>
+
+                          <td>
+                            {formatDate(
+                              appointment.appointment_date ??
+                              appointment.scheduled_at ??
+                              appointment.date
+                            )}
+                          </td>
+
+                          <td>
+                            {appointment.provider?.trim() ||
+                              "Not assigned"}
+                          </td>
+
+                          <td>
+                            <span
+                              className={`appointment-status ${
+                                String(appointment.status ?? "")
+                                  .toLowerCase()
+                                  .replaceAll(" ", "-")
+                              }`}
+                            >
+                              {appointment.status || "Unknown"}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="case-help-text">
+                  No appointments recorded.
+                </p>
+              )}
             </Card>
           )}
 
           {tab === "Referrals" && (
-            <Card title="Referrals">
-              <DataTable
-                rows={referrals}
-                columns={[
-                  [
-                    "Specialty",
-                    (item) => display(item.specialty),
-                  ],
-                  [
-                    "Reason",
-                    (item) => display(item.reason),
-                  ],
-                  [
-                    "Status",
-                    (item) => display(item.status),
-                  ],
-                  [
-                    "Date",
-                    (item) =>
-                      formatDate(
-                        item.created_at ?? item.date
-                      ),
-                  ],
-                ]}
-              />
-            </Card>
+            <ReferralsCasePage
+              referrals={referrals}
+              isSimulation={nurseSim.isSimulation}
+              canEdit={nurseSim.canEditNurse}
+              referralField={nurseSim.referralField}
+              onSaveReferral={nurseSim.saveNurseSection}
+            />
           )}
         </main>
       </div>

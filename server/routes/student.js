@@ -70,6 +70,13 @@ const NOTE_TYPES = {
     "pharmacy_phone",
     "pharmacy_telehealth",
   ],
+
+  Nursing: [
+    "nursing_soap",
+    "nursing_care_plan",
+    "nursing_phone",
+    "nursing_telehealth",
+  ],
 };
 
 studentRouter.get("/cases", async (request, response) => {
@@ -113,7 +120,9 @@ studentRouter.get("/cases", async (request, response) => {
         medications,
         allergies,
         results,
-        starting_encounter_status
+        starting_encounter_status,
+        patient_record_id,
+        date_of_birth
       )
     `)
     .eq("student_id", user.id)
@@ -127,13 +136,319 @@ studentRouter.get("/cases", async (request, response) => {
     });
   }
 
-  const cases = data.map((assignment) => ({
-    ...assignment.case,
-    assignment_id: assignment.id,
-    encounter_status: assignment.encounter_status,
-  }));
+try {
+  const cases = await Promise.all(
+    data.map(async (assignment) => {
+      const caseData = {
+        ...assignment.case,
+        assignment_id: assignment.id,
+        encounter_status: assignment.encounter_status,
+      };
+
+      // Preserve cases without a linked patient.
+      if (!caseData.patient_record_id) {
+        return caseData;
+      }
+
+      // Retrieve the linked patient record.
+      const { data: patientRecord, error: patientError } =
+        await supabaseAdmin
+          .from("patient_records")
+          .select(`
+            profile_id,
+            date_of_birth,
+            sex,
+            phone,
+            address,
+            primary_provider
+          `)
+          .eq("id", caseData.patient_record_id)
+          .maybeSingle();
+
+      if (patientError) throw patientError;
+
+      if (!patientRecord) {
+        return caseData;
+      }
+
+      // Retrieve the patient's CareFlow ID.
+      const { data: profile, error: profileError } =
+        await supabaseAdmin
+          .from("profiles")
+          .select("careflow_id")
+          .eq("id", patientRecord.profile_id)
+          .maybeSingle();
+
+      if (profileError) throw profileError;
+
+      const portal = supabaseAdmin.schema("patient_portal");
+
+      const [appointmentsResult, careTeamResult, referralsResult] =
+        await Promise.all([
+          portal
+            .from("appointments")
+            .select(`
+              id,
+              provider_id,
+              appointment_date,
+              status,
+              reason,
+              location
+            `)
+            .eq("patient_id", patientRecord.profile_id)
+            .order("appointment_date", { ascending: true }),
+
+          portal
+            .from("care_team")
+            .select(`
+              id,
+              provider_id,
+              subrole_id,
+              is_primary
+            `)
+            .eq("patient_id", patientRecord.profile_id)
+            .order("is_primary", { ascending: false }),
+
+          portal
+            .from("referrals")
+            .select(`
+              id,
+              referring_provider_id,
+              specialty,
+              reason,
+              status,
+              referred_date,
+              created_at
+            `)
+            .eq("patient_id", patientRecord.profile_id)
+            .order("referred_date", { ascending: false }),
+        ]);
+
+      if (appointmentsResult.error) throw appointmentsResult.error;
+      if (careTeamResult.error) throw careTeamResult.error;
+      if (referralsResult.error) throw referralsResult.error;
+
+      const appointments = appointmentsResult.data ?? [];
+      const careTeam = careTeamResult.data ?? [];
+      const referrals = referralsResult.data ?? [];
+
+      const [
+        historyResult,
+        allergiesResult,
+        medicationsResult,
+        vitalsResult,
+        clinicalUpdatesResult,
+      ] = await Promise.all([
+        portal
+          .from("medical_history")
+          .select("condition_name, status, diagnosed_date, notes")
+          .eq("profile_id", patientRecord.profile_id),
+
+        portal
+          .from("allergies")
+          .select("allergen, reaction, severity, status, notes")
+          .eq("profile_id", patientRecord.profile_id),
+
+        portal
+          .from("medications")
+          .select(`
+            id,
+            medication_name,
+            dosage,
+            frequency,
+            status,
+            prescribed_by
+          `)
+          .eq("patient_id", patientRecord.profile_id),
+
+        portal
+          .from("vitals")
+          .select(`
+            id,
+            blood_pressure,
+            heart_rate,
+            weight_lbs,
+            blood_glucose_mg_dl,
+            recorded_date
+          `)
+          .eq("patient_id", patientRecord.profile_id)
+          .order("recorded_date", { ascending: false }),
+
+        portal
+          .from("clinical_updates")
+          .select(`
+            id,
+            update_type,
+            title,
+            content,
+            created_at
+          `)
+          .eq("patient_id", patientRecord.profile_id)
+          .order("created_at", { ascending: false }),
+      ]);
+
+      if (historyResult.error) throw historyResult.error;
+      if (allergiesResult.error) throw allergiesResult.error;
+      if (medicationsResult.error) throw medicationsResult.error;
+      if (vitalsResult.error) throw vitalsResult.error;
+      if (clinicalUpdatesResult.error) throw clinicalUpdatesResult.error;
+
+      const medicalHistory = historyResult.data ?? [];
+      const allergies = allergiesResult.data ?? [];
+      const medications = medicationsResult.data ?? [];
+      const vitals = vitalsResult.data ?? [];
+      const clinicalUpdates = clinicalUpdatesResult.data ?? [];
+
+      const providerIds = [
+        ...new Set([
+          ...appointments.map((item) => item.provider_id),
+          ...careTeam.map((item) => item.provider_id),
+          ...referrals.map((item) => item.referring_provider_id),
+        ].filter(Boolean)),
+      ];
+
+      let providerNames = new Map();
+
+      if (providerIds.length > 0) {
+        const { data: providers, error: providersError } =
+          await supabaseAdmin
+            .from("profiles")
+            .select("id, first_name, last_name")
+            .in("id", providerIds);
+
+        if (providersError) throw providersError;
+
+        providerNames = new Map(
+          (providers ?? []).map((provider) => [
+            provider.id,
+            `${provider.first_name ?? ""} ${provider.last_name ?? ""}`.trim(),
+          ])
+        );
+      }
+
+      const subroleIds = [
+        ...new Set(
+          careTeam.map((item) => item.subrole_id).filter(Boolean)
+        ),
+      ];
+
+      let subroleNames = new Map();
+
+      if (subroleIds.length > 0) {
+        const { data: subroles, error: subrolesError } =
+          await supabaseAdmin
+            .from("subroles")
+            .select("id, name")
+            .in("id", subroleIds);
+
+        if (subrolesError) throw subrolesError;
+
+        subroleNames = new Map(
+          (subroles ?? []).map((subrole) => [
+            subrole.id,
+            subrole.name,
+          ])
+        );
+      }
+
+      return {
+        ...caseData,
+
+        date_of_birth:
+          patientRecord.date_of_birth ?? caseData.date_of_birth,
+
+        patient_sex:
+          patientRecord.sex ?? caseData.patient_sex,
+
+        phone: patientRecord.phone,
+        address: patientRecord.address,
+        primary_provider: patientRecord.primary_provider,
+        careflow_id: profile?.careflow_id ?? null,
+
+        appointments: appointments.map((item) => ({
+          ...item,
+          provider: providerNames.get(item.provider_id) || null,
+        })),
+
+        care_team: careTeam.map((item) => ({
+          id: item.id,
+          name: providerNames.get(item.provider_id) || "Unknown provider",
+          specialty: subroleNames.get(item.subrole_id) || null,
+          is_primary: item.is_primary,
+        })),
+
+        referrals: referrals.map((item) => ({
+          ...item,
+          referring_provider:
+            providerNames.get(item.referring_provider_id) || null,
+        })),
+
+        medical_history: medicalHistory.length
+          ? medicalHistory.map((item) =>
+              [
+                item.condition_name,
+                item.status ? `(${item.status})` : null,
+              ].filter(Boolean).join(" ")
+            )
+          : caseData.history,
+
+        diagnoses: medicalHistory
+          .filter((item) =>
+            item.status?.toLowerCase() === "active"
+          )
+          .map((item) => item.condition_name),
+
+        allergies: allergies.length
+          ? allergies.map((item) =>
+              [
+                item.allergen,
+                item.reaction ? `- ${item.reaction}` : null,
+                item.severity ? `(${item.severity})` : null,
+              ].filter(Boolean).join(" ")
+            )
+          : caseData.allergies,
+
+        medications: medications.length
+          ? medications
+              .filter((item) =>
+                item.status?.toLowerCase() === "active"
+              )
+              .map((item) =>
+                [
+                  item.medication_name,
+                  item.dosage,
+                  item.frequency,
+                ].filter(Boolean).join(" ")
+              )
+          : caseData.medications,
+
+        vitals: vitals.map((item) => ({
+          ...item,
+          recorded_at: item.recorded_date,
+        })),
+
+        clinical_updates: clinicalUpdates.map((item) => ({
+          title: item.title,
+          content: item.content,
+          date: item.created_at,
+          type: item.update_type,
+        })),
+
+        portal_medical_history: medicalHistory,
+        portal_allergies: allergies,
+        portal_medications: medications,
+      };
+    })
+  );
 
   return response.json(cases);
+} catch (error) {
+  console.error("Unable to load patient information:", error.message);
+
+  return response.status(500).json({
+    message: "Unable to load patient information.",
+  });
+}
 });
 
 
@@ -164,6 +479,7 @@ studentRouter.get("/notes/:assignmentId", async (request, response) => {
 
   const DISCIPLINE_SCOPES = {
     pharmacy: "Pharmacy",
+    nursing: "Nursing",
   };
 
   const discipline = DISCIPLINE_SCOPES[scope];
@@ -2498,4 +2814,311 @@ studentRouter.post("/assignments/:assignmentId/complete-step", async (request, r
   }
 });
 
+
+
+async function getOwnedNoteForAttachments(request, response, noteId) {
+  const authorization = request.headers.authorization;
+  if (!authorization?.startsWith("Bearer ")) {
+    response.status(401).json({ message: "Authentication required." });
+    return null;
+  }
+
+  const accessToken = authorization.slice(7);
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser(accessToken);
+
+  if (authError || !user) {
+    response.status(401).json({ message: "Invalid or expired session." });
+    return null;
+  }
+
+  const supabaseAdmin = getSupabaseAdmin();
+  const learning = supabaseAdmin.schema("learning");
+
+  const { data: note, error: noteError } = await learning
+    .from("notes")
+    .select("id, assignment_id, status")
+    .eq("id", noteId)
+    .maybeSingle();
+
+  if (noteError) {
+    console.error("Unable to load note:", noteError.message);
+    response.status(500).json({ message: "Unable to load note." });
+    return null;
+  }
+
+  if (!note) {
+    response.status(404).json({ message: "Note not found." });
+    return null;
+  }
+
+  const { data: assignment, error: assignmentError } = await learning
+    .from("student_case_assignments")
+    .select("id, assignment_id:id")
+    .eq("id", note.assignment_id)
+    .eq("student_id", user.id)
+    .maybeSingle();
+
+  if (assignmentError) {
+    console.error("Unable to verify assignment:", assignmentError.message);
+    response.status(500).json({ message: "Unable to verify case assignment." });
+    return null;
+  }
+
+  if (!assignment) {
+    response.status(403).json({ message: "You do not have access to this note." });
+    return null;
+  }
+
+  return { supabaseAdmin, learning, user, note };
+}
+
+studentRouter.get("/notes/:noteId/attachments", async (request, response) => {
+  try {
+    const context = await getOwnedNoteForAttachments(
+      request,
+      response,
+      request.params.noteId,
+    );
+    if (!context) return;
+
+    const { learning, note } = context;
+
+    const [
+      linkedVitalsRes,
+      linkedLabOrdersRes,
+      assignmentVitalsRes,
+      assignmentLabOrdersRes,
+    ] = await Promise.all([
+      learning
+        .from("note_vitals")
+        .select("vital_id")
+        .eq("note_id", note.id),
+      learning
+        .from("note_lab_orders")
+        .select("lab_order_id")
+        .eq("note_id", note.id),
+      learning
+        .from("vitals")
+        .select("*")
+        .eq("assignment_id", note.assignment_id)
+        .order("recorded_at", { ascending: false }),
+      learning
+        .from("lab_orders")
+        .select("*")
+        .eq("assignment_id", note.assignment_id)
+        .order("ordered_at", { ascending: false }),
+    ]);
+
+    const queryError =
+      linkedVitalsRes.error ||
+      linkedLabOrdersRes.error ||
+      assignmentVitalsRes.error ||
+      assignmentLabOrdersRes.error;
+
+    if (queryError) {
+      console.error("Unable to load note attachments:", queryError.message);
+      return response.status(500).json({ message: "Unable to load note attachments." });
+    }
+
+    const linkedVitalIdSet = new Set(
+      (linkedVitalsRes.data || []).map((row) => Number(row.vital_id)),
+    );
+    const linkedLabOrderIdSet = new Set(
+      (linkedLabOrdersRes.data || []).map((row) => Number(row.lab_order_id)),
+    );
+
+    const vitals = assignmentVitalsRes.data || [];
+    const labOrders = assignmentLabOrdersRes.data || [];
+
+    const attachedVitals = vitals.filter((v) => linkedVitalIdSet.has(Number(v.id)));
+    const attachedLabOrders = labOrders.filter((o) =>
+      linkedLabOrderIdSet.has(Number(o.id)),
+    );
+
+    return response.json({
+      noteId: note.id,
+      vitalId: attachedVitals[0]?.id ?? null,
+      vitals: attachedVitals,
+      labOrderIds: attachedLabOrders.map((o) => o.id),
+      labOrders: attachedLabOrders,
+      availableVitals: vitals,
+      availableLabOrders: labOrders,
+    });
+  } catch (error) {
+    console.error("Error fetching note attachments:", error);
+    return response.status(500).json({ message: "Unable to load note attachments." });
+  }
+});
+
+studentRouter.put("/notes/:noteId/attachments", async (request, response) => {
+  try {
+    const context = await getOwnedNoteForAttachments(
+      request,
+      response,
+      request.params.noteId,
+    );
+    if (!context) return;
+
+    const { supabaseAdmin, learning, user, note } = context;
+
+    if (["Pending Review", "Approved"].includes(note.status)) {
+      return response.status(409).json({
+        message:
+          "Attachments are locked while this note is under review or approved.",
+      });
+    }
+
+    if (!["Draft", "Returned"].includes(note.status)) {
+      return response.status(409).json({
+        message: "Attachments cannot be updated in this note status.",
+      });
+    }
+
+    const body = request.body || {};
+    const rawVitalId = body.vitalId ?? null;
+    const rawLabOrderIds = Array.isArray(body.labOrderIds) ? body.labOrderIds : null;
+
+    if (
+      rawVitalId !== null &&
+      rawVitalId !== "" &&
+      (!Number.isSafeInteger(Number(rawVitalId)) || Number(rawVitalId) <= 0)
+    ) {
+      return response.status(400).json({ message: "Invalid vital selection." });
+    }
+
+    if (rawLabOrderIds === null) {
+      return response.status(400).json({ message: "labOrderIds must be an array." });
+    }
+
+    const normalizedLabOrderIds = [];
+    for (const rawId of rawLabOrderIds) {
+      const numId = Number(rawId);
+      if (!Number.isSafeInteger(numId) || numId <= 0) {
+        return response.status(400).json({ message: "Invalid lab order ID." });
+      }
+      if (!normalizedLabOrderIds.includes(numId)) {
+        normalizedLabOrderIds.push(numId);
+      }
+    }
+
+    const vitalId =
+      rawVitalId === null || rawVitalId === "" ? null : Number(rawVitalId);
+
+    // Verify selected vital (at most 1) belongs to this assignment
+    let selectedVital = null;
+    if (vitalId !== null) {
+      const { data: vitalRow, error: vitalError } = await learning
+        .from("vitals")
+        .select("*")
+        .eq("id", vitalId)
+        .eq("assignment_id", note.assignment_id)
+        .maybeSingle();
+
+      if (vitalError) throw vitalError;
+      if (!vitalRow) {
+        return response.status(400).json({
+          message: "Selected vital entry does not belong to this case assignment.",
+        });
+      }
+      selectedVital = vitalRow;
+    }
+
+    // Verify selected lab orders belong to this assignment and have no duplicate test_name
+    let selectedLabOrders = [];
+    if (normalizedLabOrderIds.length > 0) {
+      const { data: orderRows, error: ordersError } = await learning
+        .from("lab_orders")
+        .select("*")
+        .eq("assignment_id", note.assignment_id)
+        .in("id", normalizedLabOrderIds);
+
+      if (ordersError) throw ordersError;
+
+      if ((orderRows || []).length !== normalizedLabOrderIds.length) {
+        return response.status(400).json({
+          message: "One or more selected lab orders do not belong to this case assignment.",
+        });
+      }
+
+      const byId = new Map((orderRows || []).map((row) => [Number(row.id), row]));
+      selectedLabOrders = normalizedLabOrderIds.map((id) => byId.get(id)).filter(Boolean);
+
+      const seenTestNames = new Set();
+      for (const order of selectedLabOrders) {
+        const key = String(order.test_name || "").trim().toLowerCase();
+        if (!key) continue;
+        if (seenTestNames.has(key)) {
+          return response.status(400).json({
+            message: `Duplicate lab test "${order.test_name.trim()}" cannot be attached to the same note.`,
+          });
+        }
+        seenTestNames.add(key);
+      }
+    }
+
+    // Replace note_vitals rows for this note
+    const { error: deleteVitalsError } = await learning
+      .from("note_vitals")
+      .delete()
+      .eq("note_id", note.id);
+    if (deleteVitalsError) throw deleteVitalsError;
+
+    if (selectedVital) {
+      const { error: insertVitalError } = await learning
+        .from("note_vitals")
+        .insert({ note_id: note.id, vital_id: selectedVital.id });
+      if (insertVitalError) throw insertVitalError;
+    }
+
+    // Replace note_lab_orders rows for this note
+    const { error: deleteOrdersError } = await learning
+      .from("note_lab_orders")
+      .delete()
+      .eq("note_id", note.id);
+    if (deleteOrdersError) throw deleteOrdersError;
+
+    if (selectedLabOrders.length > 0) {
+      const { error: insertOrdersError } = await learning
+        .from("note_lab_orders")
+        .insert(
+          selectedLabOrders.map((order) => ({
+            note_id: note.id,
+            lab_order_id: order.id,
+          })),
+        );
+      if (insertOrdersError) throw insertOrdersError;
+    }
+
+    try {
+      await writeAuditLog(supabaseAdmin, {
+        actor_id: user.id,
+        action: "note.attachments_updated",
+        entity_type: "clinical_note",
+        entity_id: String(note.id),
+        details: {
+          assignment_id: note.assignment_id,
+          vital_id: selectedVital?.id ?? null,
+          lab_order_ids: selectedLabOrders.map((o) => o.id),
+        },
+      });
+    } catch (auditError) {
+      console.error("Unable to record note attachment update:", auditError);
+    }
+
+    return response.json({
+      message: "Note attachments saved.",
+      noteId: note.id,
+      vitalId: selectedVital?.id ?? null,
+      vitals: selectedVital ? [selectedVital] : [],
+      labOrderIds: selectedLabOrders.map((o) => o.id),
+      labOrders: selectedLabOrders,
+    });
+  } catch (error) {
+    console.error("Error updating note attachments:", error);
+    return response.status(500).json({ message: "Unable to save note attachments." });
+  }
+});
 export default studentRouter;
