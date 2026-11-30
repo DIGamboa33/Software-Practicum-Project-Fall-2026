@@ -904,7 +904,116 @@ studentRouter.patch("/notes/:noteId", async (request, response) => {
   return response.json(data);
 });
 
-// Submit an individual Pharmacy note for instructor review.
+studentRouter.get("/assignments/:assignmentId/instructors",
+  async (request, response) => {
+    try {
+      const authorization = request.headers.authorization;
+
+      if (!authorization?.startsWith("Bearer ")) {
+        return response.status(401).json({
+          message: "Authentication required.",
+        });
+      }
+
+      const accessToken = authorization.slice(7);
+
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser(accessToken);
+
+      if (authError || !user) {
+        return response.status(401).json({
+          message: "Invalid or expired session.",
+        });
+      }
+
+      const { assignmentId } = request.params;
+      const admin = getSupabaseAdmin();
+
+      // Verify that the student owns the assignment.
+      const { data: assignment, error: assignmentError } =
+        await admin
+          .schema("learning")
+          .from("student_case_assignments")
+          .select("id, classroom_id")
+          .eq("id", assignmentId)
+          .eq("student_id", user.id)
+          .maybeSingle();
+
+      if (assignmentError) throw assignmentError;
+
+      if (!assignment) {
+        return response.status(404).json({
+          message: "Assignment not found.",
+        });
+      }
+
+      if (!assignment.classroom_id) {
+        return response.json({ instructors: [] });
+      }
+
+      // Retrieve the classroom's discipline.
+      const { data: classroom, error: classroomError } =
+        await admin
+          .schema("school")
+          .from("classrooms")
+          .select("discipline_subrole_id")
+          .eq("id", assignment.classroom_id)
+          .single();
+
+      if (classroomError) throw classroomError;
+
+      // Retrieve instructors assigned to this classroom.
+      const { data: memberships, error: membershipError } =
+        await admin
+          .schema("school")
+          .from("classroom_instructors")
+          .select("instructor_id")
+          .eq("classroom_id", assignment.classroom_id);
+
+      if (membershipError) throw membershipError;
+
+      const instructorIds = memberships.map(
+        (row) => row.instructor_id
+      );
+
+      if (!instructorIds.length) {
+        return response.json({ instructors: [] });
+      }
+
+      // Only include instructors eligible to review.
+      const { data: instructors, error: instructorError } =
+        await admin
+          .from("profiles")
+          .select("id, first_name, last_name")
+          .in("id", instructorIds)
+          .eq("role_id", 2)
+          .eq(
+            "sub_role_id",
+            classroom.discipline_subrole_id
+          )
+          .order("last_name");
+
+      if (instructorError) throw instructorError;
+
+      return response.json({
+        instructors: instructors.map((instructor) => ({
+          id: instructor.id,
+          name: `${instructor.first_name} ${instructor.last_name}`.trim(),
+        })),
+      });
+    } catch (error) {
+      console.error("Unable to load instructors:", error);
+
+      return response.status(500).json({
+        message: "Unable to load classroom instructors.",
+      });
+    }
+  }
+);
+
+// Submit an individual note for instructor review.
 studentRouter.post("/notes/:noteId/submit", async (request, response) => {
   const authorization = request.headers.authorization;
 
@@ -952,13 +1061,13 @@ studentRouter.post("/notes/:noteId/submit", async (request, response) => {
     });
   }
 
-  // Only Pharmacy notes can use this endpoint.
+  // Allow supported Pharmacy and Nursing notes.
   if (
-    note.discipline !== "Pharmacy" ||
-    !NOTE_TYPES.Pharmacy.includes(note.note_type)
+    !["Pharmacy", "Nursing"].includes(note.discipline) ||
+    !NOTE_TYPES[note.discipline]?.includes(note.note_type)
   ) {
     return response.status(400).json({
-      message: "This endpoint only supports Pharmacy notes.",
+      message: "This endpoint only supports Pharmacy and Nursing notes.",
     });
   }
 
