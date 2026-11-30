@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   addInstructorGroupMembers,
   createInstructorClassroomGroup,
@@ -13,6 +13,14 @@ import AssignCaseModal from "../components/AssignCaseModal";
 import Icon from "../components/Icon";
 import Pagination from "../components/Pagination";
 
+function letterGrade(percentage) {
+  if (percentage >= 90) return "A";
+  if (percentage >= 80) return "B";
+  if (percentage >= 70) return "C";
+  if (percentage >= 60) return "D";
+  return "F";
+}
+
 function InstructorClassesPage({ user }) {
   const [classrooms, setClassrooms] = useState([]);
   const [classroomId, setClassroomId] = useState("");
@@ -20,6 +28,9 @@ function InstructorClassesPage({ user }) {
   // Instructor student enrollment form.
   const [isEnrollOpen, setIsEnrollOpen] = useState(false);
   const [selectedEnrollIds, setSelectedEnrollIds] = useState([]);
+  const [enrollmentSearch, setEnrollmentSearch] = useState("");
+  const [enrollmentPage, setEnrollmentPage] = useState(1);
+  const [enrollmentPerPage, setEnrollmentPerPage] = useState(10);
   const [isGroupOpen, setIsGroupOpen] = useState(false);
   const [groupName, setGroupName] = useState("");
   const [selectedGroupStudentIds, setSelectedGroupStudentIds] = useState([]);
@@ -33,6 +44,10 @@ function InstructorClassesPage({ user }) {
   const [isAssignOpen, setIsAssignOpen] = useState(false);
   const [rosterPage, setRosterPage] = useState(1);
   const [rosterPerPage, setRosterPerPage] = useState(10);
+  const [insightsTab, setInsightsTab] = useState("progress");
+  const [gradeSearch, setGradeSearch] = useState("");
+  const [gradePage, setGradePage] = useState(1);
+  const [gradesPerPage, setGradesPerPage] = useState(10);
 
   const [assignedCases, setAssignedCases] = useState([]);
   const [announcements, setAnnouncements] = useState([]);
@@ -42,13 +57,6 @@ function InstructorClassesPage({ user }) {
     body: "",
     isPinned: false,
   });
-
-const NOTE_LABELS = {
-  Draft: "Draft",
-  "Pending Review": "Submitted",
-  Returned: "Returned",
-  Approved: "Approved",
-};
 
 async function loadAssignedCases(id) {
   try {
@@ -133,6 +141,11 @@ async function loadAssignedCases(id) {
   useEffect(() => {
     setIsEnrollOpen(false);
     setSelectedEnrollIds([]);
+    setEnrollmentSearch("");
+    setEnrollmentPage(1);
+    setInsightsTab("progress");
+    setGradeSearch("");
+    setGradePage(1);
     setIsAnnouncementOpen(false);
     setAnnouncementDraft({ title: "", body: "", isPinned: false });
   }, [classroomId]);
@@ -278,6 +291,71 @@ async function loadAssignedCases(id) {
     (rosterPage - 1) * rosterPerPage,
     rosterPage * rosterPerPage,
   );
+  const eligibleLearners = (classroomDetail?.availableStudents || []).filter((student) => {
+    const search = enrollmentSearch.trim().toLowerCase();
+    if (!search) return true;
+    return [student.name, student.subrole, student.utepId]
+      .filter(Boolean)
+      .some((value) => String(value).toLowerCase().includes(search));
+  });
+  const visibleEligibleLearners = eligibleLearners.slice(
+    (enrollmentPage - 1) * enrollmentPerPage,
+    enrollmentPage * enrollmentPerPage,
+  );
+  const assignmentRows = useMemo(
+    () => assignedCases.flatMap((caseItem) => caseItem.students.map((student) => ({
+      ...student,
+      caseTitle: caseItem.title,
+      dueAt: caseItem.dueAt,
+      noteType: caseItem.noteType,
+    }))),
+    [assignedCases],
+  );
+  const learnerGradeRows = useMemo(() => (classroomDetail?.students || []).map((learner) => {
+    const learnerAssignments = assignmentRows.filter((assignment) => assignment.studentId === learner.id);
+    const graded = learnerAssignments.filter((assignment) => assignment.grade);
+    const earnedPoints = graded.reduce((total, assignment) => total + assignment.grade.earnedPoints, 0);
+    const possiblePoints = graded.reduce((total, assignment) => total + assignment.grade.possiblePoints, 0);
+    const percentage = possiblePoints ? Math.round((earnedPoints / possiblePoints) * 100) : null;
+    const submitted = learnerAssignments.filter((assignment) => ["Pending Review", "Approved", "Returned"].includes(assignment.noteStatus)).length;
+    return { ...learner, assignments: learnerAssignments.length, graded: graded.length, submitted, percentage };
+  }), [assignmentRows, classroomDetail?.students]);
+  const filteredGradeRows = learnerGradeRows.filter((learner) => {
+    const search = gradeSearch.trim().toLowerCase();
+    if (!search) return true;
+    return [learner.name, learner.utepId, learner.subrole].filter(Boolean).some((value) => String(value).toLowerCase().includes(search));
+  });
+  const visibleGradeRows = filteredGradeRows.slice((gradePage - 1) * gradesPerPage, gradePage * gradesPerPage);
+  const submittedAssignments = assignmentRows.filter((assignment) => ["Pending Review", "Approved", "Returned"].includes(assignment.noteStatus)).length;
+  const gradedAssignments = assignmentRows.filter((assignment) => assignment.grade).length;
+  const gradeRowsWithScores = learnerGradeRows.filter((learner) => learner.percentage !== null);
+  const classAverage = gradeRowsWithScores.length
+    ? Math.round(gradeRowsWithScores.reduce((total, learner) => total + learner.percentage, 0) / gradeRowsWithScores.length)
+    : null;
+
+  function openEnrollmentModal() {
+    setEnrollmentSearch("");
+    setEnrollmentPage(1);
+    setIsEnrollOpen(true);
+  }
+
+  function closeEnrollmentModal() {
+    setIsEnrollOpen(false);
+    setEnrollmentSearch("");
+    setEnrollmentPage(1);
+  }
+
+  function openGroupModal() {
+    setGroupName("");
+    setSelectedGroupStudentIds([]);
+    setIsGroupOpen(true);
+  }
+
+  function closeGroupModal() {
+    setIsGroupOpen(false);
+    setGroupName("");
+    setSelectedGroupStudentIds([]);
+  }
 
   return (
     <div className="dashboard-page content-page instructor-workspace">
@@ -335,8 +413,8 @@ async function loadAssignedCases(id) {
                 <div><p className="section-label">Roster · {classroom.discipline}</p><h2>Enrolled learners</h2></div>
                 <div className="panel__header-actions">
                   <span className="preview-label">{classroomDetail.students.length} active</span>
-                  <button className="secondary-button" disabled={!classroomDetail.availableStudents.length} onClick={() => setIsEnrollOpen(true)} type="button"><Icon name="plus" size={15} /> Enroll learner</button>
-                  <button className="secondary-button" disabled={!classroomDetail.students.length} onClick={() => setIsGroupOpen(true)} type="button"><Icon name="plus" size={15} /> Create group</button>
+                  <button className="secondary-button" disabled={!classroomDetail.availableStudents.length} onClick={openEnrollmentModal} type="button"><Icon name="plus" size={15} /> Enroll learner</button>
+                  <button className="secondary-button" disabled={!classroomDetail.students.length} onClick={() => { setInsightsTab("teams"); openGroupModal(); }} type="button"><Icon name="plus" size={15} /> Create group</button>
                 </div>
               </div>
               {classroomDetail.students.length ? (
@@ -371,67 +449,126 @@ async function loadAssignedCases(id) {
                 type="button">
                 Assign case
               </button>
+              <div className="assignment-builder__recent">
+                <div className="assignment-builder__recent-heading">
+                  <span>Recent scenarios</span>
+                  <small>{assignedCases.length} total</small>
+                </div>
+                {assignedCases.length ? (
+                  <div className="assignment-builder__recent-table">
+                    <table>
+                      <thead>
+                        <tr><th>Scenario</th><th>Learners</th><th>Progress</th></tr>
+                      </thead>
+                      <tbody>
+                        {assignedCases.slice(0, 3).map((item) => {
+                          const submitted = item.students.filter((student) => ["Pending Review", "Approved", "Returned"].includes(student.noteStatus)).length;
+                          return (
+                            <tr key={item.caseId}>
+                              <td><strong>{item.title}</strong><small>{item.patientName}</small></td>
+                              <td>{item.students.length}</td>
+                              <td>{submitted} / {item.students.length}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="assignment-builder__recent-empty">Assigned scenarios will appear here.</p>
+                )}
+              </div>
             </article>
           </section>
 
-          <section className="panel assigned-cases">
-            <div className="panel__header">
-              <div>
-                <p className="section-label">Assigned cases</p>
-                <h2>Cases in {classroom.short_name}</h2>
-              </div>
-              <span className="preview-label">{assignedCases.length} cases</span>
+          <section className="instructor-class-insights">
+            <div className="instructor-overview-metrics instructor-class-insights__metrics">
+              <article className="panel instructor-overview-metric instructor-overview-metric--teal"><span>Enrolled learners</span><strong>{classroomDetail.students.length}</strong><small>Active roster</small></article>
+              <article className="panel instructor-overview-metric"><span>Case assignments</span><strong>{assignmentRows.length}</strong><small>Across {assignedCases.length} cases</small></article>
+              <article className="panel instructor-overview-metric instructor-overview-metric--amber"><span>Submitted work</span><strong>{submittedAssignments}</strong><small>Ready or returned for review</small></article>
+              <article className="panel instructor-overview-metric instructor-overview-metric--rose"><span>Class average</span><strong>{classAverage === null ? "—" : `${classAverage}%`}</strong><small>{classAverage === null ? "Grades appear after scoring" : `${letterGrade(classAverage)} average`}</small></article>
             </div>
 
-            {assignedCases.length ? (
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Case</th>
-                      <th>Note type</th>
-                      <th>Due</th>
-                      <th>Students</th>
-                      <th>Submitted</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {assignedCases.map((item) => {
-                      const submitted = item.students.filter(
-                        (student) => student.noteStatus === "Pending Review" || student.noteStatus === "Approved",
-                      ).length;
-                      return (
-                        <tr key={item.caseId}>
-                          <td>
-                            <strong>{item.title}</strong>
-                            <small>Patient: {item.patientName}</small>
-                          </td>
-                          <td>{item.noteType.toUpperCase()}</td>
-                          <td>{item.dueAt ? new Date(item.dueAt).toLocaleString() : "No due date"}</td>
-                          <td>
-                            <details>
-                              <summary>{item.students.length} student{item.students.length === 1 ? "" : "s"}</summary>
-                              <ul>
-                                {item.students.map((student) => (
-                                  <li key={student.assignmentId}>
-                                    {student.name}: {NOTE_LABELS[student.noteStatus] || student.noteStatus}
-                                  </li>
-                                ))}
-                              </ul>
-                            </details>
-                          </td>
-                          <td>{submitted} / {item.students.length}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+            <article className="panel assigned-cases instructor-class-insights__panel">
+              <div className="panel__header">
+                <div>
+                  <p className="section-label">Class performance</p>
+                  <h2>{classroom.short_name} learning progress</h2>
+                  <p className="assignment-builder__copy">Review case activity or compare each learner’s current grade and completion status.</p>
+                </div>
+                <span className="preview-label">{gradedAssignments} graded</span>
               </div>
-            ) : (
-              <p className="directory-loading">No cases have been assigned in this class yet.</p>
-            )}
+
+              <div className="class-workspace-tabs__bar instructor-insights-tabs" role="tablist">
+                <button aria-selected={insightsTab === "progress"} className={insightsTab === "progress" ? "class-workspace-tab class-workspace-tab--active" : "class-workspace-tab"} onClick={() => setInsightsTab("progress")} role="tab" type="button">Case progress <span>{assignedCases.length}</span></button>
+                <button aria-selected={insightsTab === "grades"} className={insightsTab === "grades" ? "class-workspace-tab class-workspace-tab--active" : "class-workspace-tab"} onClick={() => setInsightsTab("grades")} role="tab" type="button">Learner grades <span>{classroomDetail.students.length}</span></button>
+                <button aria-selected={insightsTab === "announcements"} className={insightsTab === "announcements" ? "class-workspace-tab class-workspace-tab--active" : "class-workspace-tab"} onClick={() => setInsightsTab("announcements")} role="tab" type="button">Announcements <span>{announcements.length}</span></button>
+                <button aria-selected={insightsTab === "teams"} className={insightsTab === "teams" ? "class-workspace-tab class-workspace-tab--active" : "class-workspace-tab"} onClick={() => setInsightsTab("teams")} role="tab" type="button">Learning teams <span>{classroomDetail.groups.length}</span></button>
+              </div>
+
+              {insightsTab === "progress" && (
+                assignedCases.length ? (
+                  <div className="table-wrap admin-scroll-table">
+                    <table>
+                      <thead>
+                        <tr><th>Case</th><th>Note type</th><th>Due</th><th>Learners</th><th>Submitted</th><th>Graded</th></tr>
+                      </thead>
+                      <tbody>
+                        {assignedCases.map((item) => {
+                          const submitted = item.students.filter((student) => ["Pending Review", "Approved", "Returned"].includes(student.noteStatus)).length;
+                          const graded = item.students.filter((student) => student.grade).length;
+                          return (
+                            <tr key={item.caseId}>
+                              <td><strong>{item.title}</strong><small>Patient: {item.patientName}</small></td>
+                              <td>{item.noteType.toUpperCase()}</td>
+                              <td>{item.dueAt ? new Date(item.dueAt).toLocaleString() : "No due date"}</td>
+                              <td>{item.students.length}</td>
+                              <td>{submitted} / {item.students.length}</td>
+                              <td>{graded} / {item.students.length}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : <p className="directory-loading">No cases have been assigned in this class yet.</p>
+              )}
+
+              {insightsTab === "grades" && (
+                <>
+                  <div className="instructor-grade-toolbar">
+                    <label className="table-search">
+                      <span className="sr-only">Search learner grades</span>
+                      <input onChange={(event) => { setGradeSearch(event.target.value); setGradePage(1); }} placeholder="Search learner, UTEP ID, or discipline" type="search" value={gradeSearch} />
+                    </label>
+                    <span className="preview-label">{gradeRowsWithScores.length} with grades</span>
+                  </div>
+                  <div className="table-wrap admin-scroll-table">
+                    <table>
+                      <thead>
+                        <tr><th>Learner</th><th>UTEP ID</th><th>Discipline</th><th>Assigned</th><th>Submitted</th><th>Current grade</th></tr>
+                      </thead>
+                      <tbody>
+                        {visibleGradeRows.length ? visibleGradeRows.map((learner) => (
+                          <tr key={learner.id}>
+                            <td><strong>{learner.name}</strong></td>
+                            <td>{learner.utepId || "Not provided"}</td>
+                            <td>{learner.subrole || "Not assigned"}</td>
+                            <td>{learner.assignments}</td>
+                            <td>{learner.submitted} / {learner.assignments}</td>
+                            <td>{learner.percentage === null ? <span className="class-grade-pending">Not graded</span> : <span className={`instructor-grade-mark instructor-grade-mark--${letterGrade(learner.percentage).toLowerCase()}`}>{learner.percentage}% <b>{letterGrade(learner.percentage)}</b></span>}</td>
+                          </tr>
+                        )) : <tr><td className="empty-table-cell" colSpan="6">No learners match that search.</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                  <Pagination currentPage={gradePage} itemLabel="learners" onPageChange={setGradePage} onPageSizeChange={(size) => { setGradesPerPage(size); setGradePage(1); }} pageSize={gradesPerPage} totalItems={filteredGradeRows.length} />
+                </>
+              )}
+            </article>
           </section>
 
+          {insightsTab === "announcements" && (
           <section className="panel class-announcement-manager">
             <div className="panel__header">
               <div>
@@ -497,74 +634,95 @@ async function loadAssignedCases(id) {
               </div>
             ) : !isAnnouncementOpen && <p className="directory-loading">No announcements have been posted for this class yet.</p>}
           </section>
+          )}
 
-          {/* Derek: Instructor student enrollment form. */}
           {isEnrollOpen && (
-            <section className="panel create-class-panel group-creation-panel">
-              <div className="panel__header">
-                <div>
-                  <p className="section-label">Student enrollment</p>
-                  <h2>Enroll eligible learners</h2>
-                </div>
-
-                <button
-                  className="row-action"
-                  aria-label="Close enrollment form"
-                  onClick={() => setIsEnrollOpen(false)}
-                  type="button"
-                >
-                  ×
-                </button>
-              </div>
-
-              <form
-                className="create-class-form"
-                onSubmit={handleEnrollStudents}
+            <div className="account-modal-backdrop" onMouseDown={closeEnrollmentModal}>
+              <section
+                aria-labelledby="enrollment-modal-title"
+                className="panel account-detail-modal enrollment-modal"
+                onMouseDown={(event) => event.stopPropagation()}
+                role="dialog"
+                aria-modal="true"
               >
-                <div>
-                  <p className="create-class-form__hint">
-                    Select students whose primary discipline is accepted by
-                    this classroom.
-                  </p>
-
-                  <div className="eligible-learner-list">
-                    {classroomDetail.availableStudents.map((student) => (
-                      <label key={student.id}>
-                        <input
-                          type="checkbox"
-                          checked={selectedEnrollIds.includes(student.id)}
-                          onChange={() => toggleEnrollment(student.id)}
-                        />
-
-                        <span>{student.name}</span>
-                        <small>{student.subrole}</small>
-                      </label>
-                    ))}
+                <div className="panel__header">
+                  <div>
+                    <p className="section-label">Student enrollment</p>
+                    <h2 id="enrollment-modal-title">Enroll learners in {classroom.short_name}</h2>
+                    <p className="enrollment-modal__intro">Search the eligible roster, select one or more learners, then add them to this classroom.</p>
                   </div>
+                  <button className="row-action" aria-label="Close enrollment window" onClick={closeEnrollmentModal} type="button">×</button>
                 </div>
 
-                <div className="admin-form__actions">
-                  <button
-                    className="secondary-button"
-                    onClick={() => setIsEnrollOpen(false)}
-                    type="button"
-                  >
-                    Cancel
-                  </button>
+                <form onSubmit={handleEnrollStudents}>
+                  <div className="enrollment-modal__toolbar">
+                    <label className="table-search">
+                      <span className="sr-only">Search eligible learners</span>
+                      <input
+                        onChange={(event) => { setEnrollmentSearch(event.target.value); setEnrollmentPage(1); }}
+                        placeholder="Search by learner, UTEP ID, or discipline"
+                        type="search"
+                        value={enrollmentSearch}
+                      />
+                    </label>
+                    <span className="preview-label">{selectedEnrollIds.length} selected</span>
+                  </div>
 
-                  <button
-                    className="primary-button"
-                    disabled={isSaving || !selectedEnrollIds.length}
-                    type="submit"
-                  >
-                    {isSaving ? "Enrolling..." : "Enroll selected"}
-                  </button>
-                </div>
-              </form>
-            </section>
+                  <div className="table-wrap enrollment-modal__table">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th aria-label="Select learner" />
+                          <th>Learner</th>
+                          <th>UTEP ID</th>
+                          <th>Discipline</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {visibleEligibleLearners.length ? visibleEligibleLearners.map((student) => (
+                          <tr key={student.id}>
+                            <td>
+                              <input
+                                aria-label={`Select ${student.name}`}
+                                checked={selectedEnrollIds.includes(student.id)}
+                                onChange={() => toggleEnrollment(student.id)}
+                                type="checkbox"
+                              />
+                            </td>
+                            <td><strong>{student.name}</strong></td>
+                            <td>{student.utepId || "Not provided"}</td>
+                            <td>{student.subrole || "Not assigned"}</td>
+                          </tr>
+                        )) : (
+                          <tr><td className="empty-table-cell" colSpan="4">No eligible learners match that search.</td></tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <Pagination
+                    currentPage={enrollmentPage}
+                    itemLabel="eligible learners"
+                    onPageChange={setEnrollmentPage}
+                    onPageSizeChange={(size) => { setEnrollmentPerPage(size); setEnrollmentPage(1); }}
+                    pageSize={enrollmentPerPage}
+                    totalItems={eligibleLearners.length}
+                  />
+
+                  <div className="admin-form__actions enrollment-modal__actions">
+                    <button className="secondary-button" onClick={closeEnrollmentModal} type="button">Cancel</button>
+                    <button className="primary-button" disabled={isSaving || !selectedEnrollIds.length} type="submit">
+                      {isSaving ? "Enrolling..." : `Enroll selected (${selectedEnrollIds.length})`}
+                    </button>
+                  </div>
+                </form>
+              </section>
+            </div>
           )}
 
 
+          {insightsTab === "teams" && (
+          <>
           <section className="panel group-overview-panel">
             <div className="panel__header">
               <div><p className="section-label">Classroom groups</p><h2>Learning teams</h2></div>
@@ -656,47 +814,43 @@ async function loadAssignedCases(id) {
           )}
 
           {isGroupOpen && (
-            <section className="panel create-class-panel group-creation-panel">
-              <div className="panel__header">
-                <div><p className="section-label">New learning team</p><h2>Create a student group</h2></div>
-                <button aria-label="Close group form" className="row-action" onClick={() => setIsGroupOpen(false)} type="button">×</button>
-              </div>
-              <form className="create-class-form" onSubmit={handleCreateGroup}>
-                <label>
-                  Group name
-                  <input onChange={(event) => setGroupName(event.target.value)} placeholder="e.g. Team Blue" required value={groupName} />
-                </label>
-                <div>
-                  <p className="section-label">Registered students</p>
-                  <p className="create-class-form__hint">Only students enrolled in <strong>{classroom.short_name}</strong> can join this group.</p>
-                  <div className="eligible-learner-list">
-                    {classroomDetail.students.map((student) => (
-                      <label
-                        className={assignedGroupByStudent.has(student.id) ? "eligible-learner-list__assigned" : ""}
-                        key={student.id}
-                      >
-                        <input
-                          checked={selectedGroupStudentIds.includes(student.id)}
-                          disabled={assignedGroupByStudent.has(student.id)}
-                          onChange={() => toggleGroupStudent(student.id)}
-                          type="checkbox"
-                        />
-                        <span>{student.name}</span>
-                        <small>
-                          {assignedGroupByStudent.has(student.id)
-                            ? `Already in ${assignedGroupByStudent.get(student.id)}`
-                            : student.subrole}
-                        </small>
-                      </label>
-                    ))}
+            <div className="account-modal-backdrop" onMouseDown={closeGroupModal}>
+              <section aria-labelledby="group-modal-title" className="panel account-detail-modal enrollment-modal group-creation-modal" onMouseDown={(event) => event.stopPropagation()} role="dialog" aria-modal="true">
+                <div className="panel__header">
+                  <div>
+                    <p className="section-label">New learning team</p>
+                    <h2 id="group-modal-title">Create a student group</h2>
+                    <p className="enrollment-modal__intro">Name the team and select eligible classmates. Learners already assigned to another group cannot be selected.</p>
                   </div>
+                  <button aria-label="Close group window" className="row-action" onClick={closeGroupModal} type="button">×</button>
                 </div>
-                <div className="admin-form__actions">
-                  <button className="secondary-button" onClick={() => setIsGroupOpen(false)} type="button">Cancel</button>
-                  <button className="primary-button" disabled={isSaving} type="submit">{isSaving ? "Creating…" : "Create group"}</button>
-                </div>
-              </form>
-            </section>
+                <form className="create-class-form" onSubmit={handleCreateGroup}>
+                  <label>
+                    Group name
+                    <input autoFocus onChange={(event) => setGroupName(event.target.value)} placeholder="e.g. Team Blue" required value={groupName} />
+                  </label>
+                  <div>
+                    <p className="section-label">Registered students</p>
+                    <p className="create-class-form__hint">Only students enrolled in <strong>{classroom.short_name}</strong> can join this group.</p>
+                    <div className="eligible-learner-list group-creation-modal__learners">
+                      {classroomDetail.students.map((student) => (
+                        <label className={assignedGroupByStudent.has(student.id) ? "eligible-learner-list__assigned" : ""} key={student.id}>
+                          <input checked={selectedGroupStudentIds.includes(student.id)} disabled={assignedGroupByStudent.has(student.id)} onChange={() => toggleGroupStudent(student.id)} type="checkbox" />
+                          <span>{student.name}</span>
+                          <small>{assignedGroupByStudent.has(student.id) ? `Already in ${assignedGroupByStudent.get(student.id)}` : student.subrole}</small>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="admin-form__actions enrollment-modal__actions">
+                    <button className="secondary-button" onClick={closeGroupModal} type="button">Cancel</button>
+                    <button className="primary-button" disabled={isSaving || !selectedGroupStudentIds.length} type="submit">{isSaving ? "Creating…" : `Create group (${selectedGroupStudentIds.length})`}</button>
+                  </div>
+                </form>
+              </section>
+            </div>
+          )}
+          </>
           )}
 
           {isAssignOpen && (

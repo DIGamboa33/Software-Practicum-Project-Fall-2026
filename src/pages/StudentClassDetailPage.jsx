@@ -183,6 +183,14 @@ function StudentClassDetailPage() {
     setSelectedAssignmentId(item.assignmentId);
   }
 
+  function openSelectedCase(item) {
+    if (item.simulationStepKey === "billing") {
+      navigate(`/student/billing?assignmentId=${encodeURIComponent(item.assignmentId)}`);
+      return;
+    }
+    navigate(`/student/case?id=${encodeURIComponent(item.assignmentId)}`);
+  }
+
   return (
     <div className="dashboard-page content-page">
       <section className="page-heading">
@@ -359,8 +367,8 @@ function StudentClassDetailPage() {
                           <h3>{selectedCase.title}</h3>
                           <p>{selectedCase.patientName}{selectedCase.patientAge ? ` · ${selectedCase.patientAge} years` : ""}{selectedCase.patientSex ? ` · ${selectedCase.patientSex}` : ""}</p>
                         </div>
-                        <button className="primary-button" onClick={() => navigate(`/student/case?id=${selectedCase.assignmentId}`)} type="button">
-                          Open case <Icon name="arrow" size={15} />
+                        <button className="primary-button" onClick={() => openSelectedCase(selectedCase)} type="button">
+                          {selectedCase.simulationStepKey === "billing" ? "Open billing handoff" : "Open case"} <Icon name="arrow" size={15} />
                         </button>
                       </div>
 
@@ -460,7 +468,7 @@ function StudentClassDetailPage() {
                 {toDoItems.length ? (
                   <div className="class-to-do__list">
                     {toDoItems.slice(0, 5).map((item) => (
-                      <button className="class-to-do__item" key={item.assignmentId} onClick={() => navigate(`/student/case?id=${item.assignmentId}`)} type="button">
+                      <button className="class-to-do__item" key={item.assignmentId} onClick={() => openSelectedCase(cases.find((caseItem) => caseItem.assignmentId === item.assignmentId) || item)} type="button">
                         <span className={`class-to-do__priority class-to-do__priority--${statusClassName(item.priority)}`} />
                         <span><strong>{item.title}</strong><small>{item.detail}</small></span>
                         <span className={`class-to-do__badge class-to-do__badge--${statusClassName(item.priority)}`}>{item.priority}</span>
