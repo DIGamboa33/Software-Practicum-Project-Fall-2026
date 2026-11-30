@@ -22,10 +22,12 @@ import StudentMedicationsPage from "./StudentMedicationsPage";
 import { trainingCases } from "../lib/trainingcases";
 import { useNurseSimulation } from "../lib/useNurseSimulation";
 import ReferralsCasePage from "../components/ReferralsCasePage";
+import { useEncounter } from "../lib/useEncounter";
 import FrontDeskCheckInForm from "../components/FrontDeskCheckInForm.jsx";
 
 const TABS = [
   "Overview",
+  "Instructions",
   "Medications",
   "Labs",
   "Notes",
@@ -490,6 +492,8 @@ export default function StudentCaseDetailPage({
     };
   }, [patient?.assignment_id]);
 
+  const { encounter: simulation } = useEncounter(patient?.assignment_id);
+
   if (loading) {
     return (
       <div className="dashboard-page content-page">
@@ -521,6 +525,13 @@ export default function StudentCaseDetailPage({
     patient.encounter_status ??
     patient.starting_encounter_status ??
     "Scheduled";
+
+  const roleInstructions = patient.step_instructions || simulation?.current?.instructions || "";
+  const myStep = simulation?.steps?.find((step) => step.isMine);
+  const roleLabel = patient.step_label || myStep?.label || "";
+  const hasInstructions = Boolean(patient.instructions?.trim() || roleInstructions.trim());
+  const visibleTabs = TABS.filter((item) => item !== "Instructions" || hasInstructions);
+  
 
   function frontDeskValue(field, caseValue = null) {
     if (!nurseSim.isSimulation) return caseValue;
@@ -933,7 +944,7 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
               gap: 7,
             }}
           >
-            {TABS.map((item) => {
+            {visibleTabs.map((item) => {
               const isDisabledForNurseSim =
               (isFrontDeskSimulation && item !== "Overview") ||
               (nurseSim.isNurseStep &&
@@ -1694,7 +1705,34 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
               </div>
             </>
           )}
+          
+          {tab === "Instructions" && (
+            <Card title="Instructions" fullWidth>
+              <div style={{ marginTop: -22 }}>
+                {roleInstructions.trim() && (
+                  <div style={{ marginBottom: patient.instructions?.trim() ? 20 : 0 }}>
+                    <p style={{ margin: "0 0 4px", whiteSpace: "pre-wrap" }}>
+                      {roleInstructions}
+                    </p>
+                    <h3 style={{ margin: "0 0 4px", fontSize: 16 }}>
+                      Your role{roleLabel ? `: ${roleLabel}` : ""}
+                    </h3>
+                  </div>
+                )}
 
+                {patient.instructions?.trim() && (
+                  <div>
+                    <h3 style={{ margin: "0 0 4px", fontSize: 16 }}>
+                      Case instructions
+                    </h3>
+                    <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>
+                      {patient.instructions}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </Card>
+          )}
 
           {tab === "Medications" && (
             <StudentMedicationsPage

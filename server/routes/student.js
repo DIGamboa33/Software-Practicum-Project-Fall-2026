@@ -116,6 +116,7 @@ studentRouter.get("/cases", async (request, response) => {
         patient_age,
         patient_sex,
         chief_complaint,
+        instructions,
         history,
         medications,
         allergies,
@@ -136,6 +137,31 @@ studentRouter.get("/cases", async (request, response) => {
     });
   }
 
+  // role instructions for simulation steps, load instantly 
+  const stepByAssignment = new Map();
+  const assignmentIds = data.map((assignment) => assignment.id);
+
+  if (assignmentIds.length) {
+    const { data: stepRows, error: stepError } = await supabaseAdmin
+      .schema("learning")
+      .from("simulation_steps")
+      .select("assignment_id, step_key, instructions")
+      .in("assignment_id", assignmentIds);
+
+    if (stepError) {
+      // Not fatal: the cases still load without role instructions.
+      console.error("Unable to load step instructions:", stepError.message);
+    } else {
+      const labelByKey = new Map(SIMULATION_STEPS.map((d) => [d.key, d.label]));
+      for (const row of stepRows || []) {
+        stepByAssignment.set(row.assignment_id, {
+          instructions: row.instructions || "",
+          label: labelByKey.get(row.step_key) || "",
+        });
+      }
+    }
+  }
+
 try {
   const cases = await Promise.all(
     data.map(async (assignment) => {
@@ -143,6 +169,8 @@ try {
         ...assignment.case,
         assignment_id: assignment.id,
         encounter_status: assignment.encounter_status,
+        step_instructions: stepByAssignment.get(assignment.id)?.instructions || "",
+        step_label: stepByAssignment.get(assignment.id)?.label || "",
       };
 
       // Preserve cases without a linked patient.
@@ -2602,7 +2630,7 @@ async function loadSimulationStep(request, response) {
   const learning = admin.schema("learning");
   const { data: step, error } = await learning
     .from("simulation_steps")
-    .select("id, encounter_id, step_key, step_order, student_id, status, assignment_id")
+    .select("id, encounter_id, step_key, step_order, student_id, status, assignment_id, instructions")
     .eq("assignment_id", request.params.assignmentId)
     .maybeSingle();
   if (error) throw error;
@@ -2662,6 +2690,7 @@ studentRouter.get("/assignments/:assignmentId/encounter", async (request, respon
         stepOrder: step.step_order,
         status: step.status,
         canEdit: step.status === "open" && encounter.status === "active",
+        instructions: step.instructions || "",
       },
       steps: stepsResult.data.map((s) => ({
         order: s.step_order,

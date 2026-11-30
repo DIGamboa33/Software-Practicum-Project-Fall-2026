@@ -18,6 +18,7 @@ const EMPTY_FORM = {
   patientSex: "",
   chiefComplaint: "",
   results: "",
+  instructions: "",
   noteType: "soap",
   dueAt: "",
   expectedDiagnoses: "",
@@ -26,6 +27,7 @@ const EMPTY_FORM = {
 
 // simulation entries:
 const EMPTY_STEPS = { front_desk_checkin: "", nurse_intake: "", provider_visit: "", billing: "" };
+const EMPTY_STEP_TEXT = { front_desk_checkin: "", nurse_intake: "", provider_visit: "", billing: "" };
 
 // one student per step, the front desk, nurse and biller are fixed roles
 // the specialist can be any other discipline
@@ -188,6 +190,7 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
 
   const [mode, setMode] = useState("case");
   const [stepStudents, setStepStudents] = useState(EMPTY_STEPS);
+    const [stepInstructions, setStepInstructions] = useState(EMPTY_STEP_TEXT);
 
   const [patients, setPatients] = useState([]);
   const [patientRecordId, setPatientRecordId] = useState("");
@@ -338,7 +341,7 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
             payload: {
             form, removed, medications, allergies, history, criteria,
             audience, groupId, individualIds, patientRecordId,
-            mode, stepStudents,
+            mode, stepStudents, stepInstructions,
             },
         });
         setDraftId(result.id);
@@ -359,7 +362,7 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
         if (draft.classroom_id && draft.classroom_id !== classroomId) {
             changeClassroom(draft.classroom_id);
         }
-        setForm(p.form);
+        setForm({ ...EMPTY_FORM, ...p.form });
         setRemoved(p.removed);
         setMedications(p.medications);
         setAllergies(p.allergies);
@@ -371,6 +374,7 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
         setPatientRecordId(p.patientRecordId);
         setMode(p.mode || "case");
         setStepStudents(p.stepStudents || EMPTY_STEPS);
+        setStepInstructions(p.stepInstructions || EMPTY_STEP_TEXT);
     }
 
     async function handleSubmit(event) {
@@ -403,6 +407,7 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
         medications: visibleTexts(medications),
         allergies: visibleTexts(allergies),
         results: keep("results", form.results),
+        instructions: form.instructions,
       },
       expectations: {
         expectedDiagnoses: lines(form.expectedDiagnoses),
@@ -420,6 +425,7 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
             steps: SIMULATION_ROLES.map((role) => ({
               stepKey: role.key,
               studentId: stepStudents[role.key],
+              instructions: stepInstructions[role.key],
             })),
           })
         : await assignInstructorCase(classroomId, { ...common, studentIds: selectedIds });
@@ -449,7 +455,7 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
                 <option value="">Choose a draft</option>
                 {drafts.map((d) => (
                     <option key={d.id} value={d.id}>
-                    {d.title} ({new Date(d.updated_at).toLocaleDateString()})
+                      {d.payload?.mode === "simulation" ? "Simulation" : "Case"} · {d.title} ({new Date(d.updated_at).toLocaleDateString()})
                     </option>
                 ))}
                 </select>
@@ -497,30 +503,43 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
                 Pick one student for each step. Each student's part opens when the
                 previous student finishes theirs.
               </p>
-              {SIMULATION_ROLES.map((role, index) => {
+                            {SIMULATION_ROLES.map((role, index) => {
                 const options = studentsForRole(students, role);
                 return (
-                  <label key={role.key}>
-                    {index + 1}. {role.label}
-                    <select
-                      onChange={(event) =>
-                        setStepStudents((previous) => ({ ...previous, [role.key]: event.target.value }))
-                      }
-                      value={stepStudents[role.key]}
-                    >
-                      <option value="">
-                        {options.length
-                          ? `Choose a ${role.label.toLowerCase()}`
-                          : `No ${role.label.toLowerCase()} students enrolled`}
-                      </option>
-                      {options.map((student) => (
-                        <option key={student.id} value={student.id}>
-                          {student.name}
-                          {role.subroles ? "" : ` (${student.subrole})`}
+                  <div key={role.key}>
+                    <label>
+                      {index + 1}. {role.label}
+                      <select
+                        onChange={(event) =>
+                          setStepStudents((previous) => ({ ...previous, [role.key]: event.target.value }))
+                        }
+                        value={stepStudents[role.key]}
+                      >
+                        <option value="">
+                          {options.length
+                            ? `Choose a ${role.label.toLowerCase()}`
+                            : `No ${role.label.toLowerCase()} students enrolled`}
                         </option>
-                      ))}
-                    </select>
-                  </label>
+                        {options.map((student) => (
+                          <option key={student.id} value={student.id}>
+                            {student.name}
+                            {role.subroles ? "" : ` (${student.subrole})`}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      {role.label} instructions (optional)
+                      <textarea
+                        onChange={(event) =>
+                          setStepInstructions((previous) => ({ ...previous, [role.key]: event.target.value }))
+                        }
+                        placeholder={`What the ${role.label.toLowerCase()} should do`}
+                        rows={2}
+                        value={stepInstructions[role.key]}
+                      />
+                    </label>
+                  </div>
                 );
               })}
             </>
@@ -691,6 +710,16 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
                 <input name="dueAt" onChange={update} type="datetime-local" value={form.dueAt} />
               </label>
             </div>
+            <label>
+              Instructions for students (optional)
+              <textarea
+                name="instructions"
+                onChange={update}
+                placeholder="What students should do in this case. They see this in an Instructions tab."
+                rows={4}
+                value={form.instructions}
+              />
+            </label>
           </section>
 
           {/* 4. Expected answers */}
