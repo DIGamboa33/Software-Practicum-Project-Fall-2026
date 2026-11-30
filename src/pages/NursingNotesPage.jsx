@@ -945,7 +945,6 @@ export default function NursingNotesPage({
                       "Title",
                       "Note Type",
                       "Updated",
-                      "Instructor",
                     ].map((heading) => (
                       <th key={heading}>{heading}</th>
                     ))}

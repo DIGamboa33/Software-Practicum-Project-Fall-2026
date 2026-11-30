@@ -77,6 +77,14 @@ const NOTE_TYPES = {
     "nursing_phone",
     "nursing_telehealth",
   ],
+
+  Psychology: [
+  "psychology_soap",
+  "psychology_testing",
+  "psychology_treatment_plan",
+  "psychology_phone",
+  "psychology_telehealth",
+],
 };
 
 studentRouter.get("/cases", async (request, response) => {
@@ -512,6 +520,7 @@ studentRouter.get("/notes/:assignmentId", async (request, response) => {
   const DISCIPLINE_SCOPES = {
     pharmacy: "Pharmacy",
     nursing: "Nursing",
+    psychology: "Psychology",
   };
 
   const discipline = DISCIPLINE_SCOPES[scope];
@@ -1061,9 +1070,9 @@ studentRouter.post("/notes/:noteId/submit", async (request, response) => {
     });
   }
 
-  // Allow supported Pharmacy and Nursing notes.
+  // Allow supported notes.
   if (
-    !["Pharmacy", "Nursing"].includes(note.discipline) ||
+    !["Pharmacy", "Nursing", "Psychology"].includes(note.discipline) ||
     !NOTE_TYPES[note.discipline]?.includes(note.note_type)
   ) {
     return response.status(400).json({
@@ -1154,7 +1163,7 @@ studentRouter.post("/notes/:noteId/submit", async (request, response) => {
   });
 });
 
-// Delete a Pharmacy draft note.
+// Delete a draft note.
 studentRouter.delete("/notes/:noteId", async (request, response) => {
   const authorization = request.headers.authorization;
 
@@ -1202,13 +1211,13 @@ studentRouter.delete("/notes/:noteId", async (request, response) => {
     });
   }
 
-  // Only allow deletion of Pharmacy notes.
+  // Allow deletion of supported discipline notes.
   if (
-    note.discipline !== "Pharmacy" ||
-    !NOTE_TYPES.Pharmacy.includes(note.note_type)
+    !["Pharmacy", "Nursing", "Psychology"].includes(note.discipline) ||
+    !NOTE_TYPES[note.discipline]?.includes(note.note_type)
   ) {
     return response.status(403).json({
-      message: "Only Pharmacy notes can be deleted here.",
+      message: "This note type cannot be deleted here.",
     });
   }
 
