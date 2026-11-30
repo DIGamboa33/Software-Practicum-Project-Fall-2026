@@ -402,7 +402,7 @@ async function loadAssignedCases(id) {
                 <div className="panel__header-actions">
                   <span className="preview-label">{classroomDetail.students.length} active</span>
                   <button className="secondary-button" disabled={!classroomDetail.availableStudents.length} onClick={openEnrollmentModal} type="button"><Icon name="plus" size={15} /> Enroll learner</button>
-                  <button className="secondary-button" disabled={!classroomDetail.students.length} onClick={() => setIsGroupOpen(true)} type="button"><Icon name="plus" size={15} /> Create group</button>
+                  <button className="secondary-button" disabled={!classroomDetail.students.length} onClick={() => { setInsightsTab("teams"); setIsGroupOpen(true); }} type="button"><Icon name="plus" size={15} /> Create group</button>
                 </div>
               </div>
               {classroomDetail.students.length ? (
@@ -461,6 +461,8 @@ async function loadAssignedCases(id) {
               <div className="class-workspace-tabs__bar instructor-insights-tabs" role="tablist">
                 <button aria-selected={insightsTab === "progress"} className={insightsTab === "progress" ? "class-workspace-tab class-workspace-tab--active" : "class-workspace-tab"} onClick={() => setInsightsTab("progress")} role="tab" type="button">Case progress <span>{assignedCases.length}</span></button>
                 <button aria-selected={insightsTab === "grades"} className={insightsTab === "grades" ? "class-workspace-tab class-workspace-tab--active" : "class-workspace-tab"} onClick={() => setInsightsTab("grades")} role="tab" type="button">Learner grades <span>{classroomDetail.students.length}</span></button>
+                <button aria-selected={insightsTab === "announcements"} className={insightsTab === "announcements" ? "class-workspace-tab class-workspace-tab--active" : "class-workspace-tab"} onClick={() => setInsightsTab("announcements")} role="tab" type="button">Announcements <span>{announcements.length}</span></button>
+                <button aria-selected={insightsTab === "teams"} className={insightsTab === "teams" ? "class-workspace-tab class-workspace-tab--active" : "class-workspace-tab"} onClick={() => setInsightsTab("teams")} role="tab" type="button">Learning teams <span>{classroomDetail.groups.length}</span></button>
               </div>
 
               {insightsTab === "progress" && (
@@ -525,6 +527,7 @@ async function loadAssignedCases(id) {
             </article>
           </section>
 
+          {insightsTab === "announcements" && (
           <section className="panel class-announcement-manager">
             <div className="panel__header">
               <div>
@@ -590,6 +593,7 @@ async function loadAssignedCases(id) {
               </div>
             ) : !isAnnouncementOpen && <p className="directory-loading">No announcements have been posted for this class yet.</p>}
           </section>
+          )}
 
           {isEnrollOpen && (
             <div className="account-modal-backdrop" onMouseDown={closeEnrollmentModal}>
@@ -676,6 +680,8 @@ async function loadAssignedCases(id) {
           )}
 
 
+          {insightsTab === "teams" && (
+          <>
           <section className="panel group-overview-panel">
             <div className="panel__header">
               <div><p className="section-label">Classroom groups</p><h2>Learning teams</h2></div>
@@ -808,6 +814,8 @@ async function loadAssignedCases(id) {
                 </div>
               </form>
             </section>
+          )}
+          </>
           )}
 
           {isAssignOpen && (
