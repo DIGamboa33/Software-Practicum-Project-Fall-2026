@@ -345,6 +345,18 @@ async function loadAssignedCases(id) {
     setEnrollmentPage(1);
   }
 
+  function openGroupModal() {
+    setGroupName("");
+    setSelectedGroupStudentIds([]);
+    setIsGroupOpen(true);
+  }
+
+  function closeGroupModal() {
+    setIsGroupOpen(false);
+    setGroupName("");
+    setSelectedGroupStudentIds([]);
+  }
+
   return (
     <div className="dashboard-page content-page instructor-workspace">
       <section className="page-heading">
@@ -402,7 +414,7 @@ async function loadAssignedCases(id) {
                 <div className="panel__header-actions">
                   <span className="preview-label">{classroomDetail.students.length} active</span>
                   <button className="secondary-button" disabled={!classroomDetail.availableStudents.length} onClick={openEnrollmentModal} type="button"><Icon name="plus" size={15} /> Enroll learner</button>
-                  <button className="secondary-button" disabled={!classroomDetail.students.length} onClick={() => { setInsightsTab("teams"); setIsGroupOpen(true); }} type="button"><Icon name="plus" size={15} /> Create group</button>
+                  <button className="secondary-button" disabled={!classroomDetail.students.length} onClick={() => { setInsightsTab("teams"); openGroupModal(); }} type="button"><Icon name="plus" size={15} /> Create group</button>
                 </div>
               </div>
               {classroomDetail.students.length ? (
@@ -437,6 +449,35 @@ async function loadAssignedCases(id) {
                 type="button">
                 Assign case
               </button>
+              <div className="assignment-builder__recent">
+                <div className="assignment-builder__recent-heading">
+                  <span>Recent scenarios</span>
+                  <small>{assignedCases.length} total</small>
+                </div>
+                {assignedCases.length ? (
+                  <div className="assignment-builder__recent-table">
+                    <table>
+                      <thead>
+                        <tr><th>Scenario</th><th>Learners</th><th>Progress</th></tr>
+                      </thead>
+                      <tbody>
+                        {assignedCases.slice(0, 3).map((item) => {
+                          const submitted = item.students.filter((student) => ["Pending Review", "Approved", "Returned"].includes(student.noteStatus)).length;
+                          return (
+                            <tr key={item.caseId}>
+                              <td><strong>{item.title}</strong><small>{item.patientName}</small></td>
+                              <td>{item.students.length}</td>
+                              <td>{submitted} / {item.students.length}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="assignment-builder__recent-empty">Assigned scenarios will appear here.</p>
+                )}
+              </div>
             </article>
           </section>
 
@@ -773,47 +814,41 @@ async function loadAssignedCases(id) {
           )}
 
           {isGroupOpen && (
-            <section className="panel create-class-panel group-creation-panel">
-              <div className="panel__header">
-                <div><p className="section-label">New learning team</p><h2>Create a student group</h2></div>
-                <button aria-label="Close group form" className="row-action" onClick={() => setIsGroupOpen(false)} type="button">×</button>
-              </div>
-              <form className="create-class-form" onSubmit={handleCreateGroup}>
-                <label>
-                  Group name
-                  <input onChange={(event) => setGroupName(event.target.value)} placeholder="e.g. Team Blue" required value={groupName} />
-                </label>
-                <div>
-                  <p className="section-label">Registered students</p>
-                  <p className="create-class-form__hint">Only students enrolled in <strong>{classroom.short_name}</strong> can join this group.</p>
-                  <div className="eligible-learner-list">
-                    {classroomDetail.students.map((student) => (
-                      <label
-                        className={assignedGroupByStudent.has(student.id) ? "eligible-learner-list__assigned" : ""}
-                        key={student.id}
-                      >
-                        <input
-                          checked={selectedGroupStudentIds.includes(student.id)}
-                          disabled={assignedGroupByStudent.has(student.id)}
-                          onChange={() => toggleGroupStudent(student.id)}
-                          type="checkbox"
-                        />
-                        <span>{student.name}</span>
-                        <small>
-                          {assignedGroupByStudent.has(student.id)
-                            ? `Already in ${assignedGroupByStudent.get(student.id)}`
-                            : student.subrole}
-                        </small>
-                      </label>
-                    ))}
+            <div className="account-modal-backdrop" onMouseDown={closeGroupModal}>
+              <section aria-labelledby="group-modal-title" className="panel account-detail-modal enrollment-modal group-creation-modal" onMouseDown={(event) => event.stopPropagation()} role="dialog" aria-modal="true">
+                <div className="panel__header">
+                  <div>
+                    <p className="section-label">New learning team</p>
+                    <h2 id="group-modal-title">Create a student group</h2>
+                    <p className="enrollment-modal__intro">Name the team and select eligible classmates. Learners already assigned to another group cannot be selected.</p>
                   </div>
+                  <button aria-label="Close group window" className="row-action" onClick={closeGroupModal} type="button">×</button>
                 </div>
-                <div className="admin-form__actions">
-                  <button className="secondary-button" onClick={() => setIsGroupOpen(false)} type="button">Cancel</button>
-                  <button className="primary-button" disabled={isSaving} type="submit">{isSaving ? "Creating…" : "Create group"}</button>
-                </div>
-              </form>
-            </section>
+                <form className="create-class-form" onSubmit={handleCreateGroup}>
+                  <label>
+                    Group name
+                    <input autoFocus onChange={(event) => setGroupName(event.target.value)} placeholder="e.g. Team Blue" required value={groupName} />
+                  </label>
+                  <div>
+                    <p className="section-label">Registered students</p>
+                    <p className="create-class-form__hint">Only students enrolled in <strong>{classroom.short_name}</strong> can join this group.</p>
+                    <div className="eligible-learner-list group-creation-modal__learners">
+                      {classroomDetail.students.map((student) => (
+                        <label className={assignedGroupByStudent.has(student.id) ? "eligible-learner-list__assigned" : ""} key={student.id}>
+                          <input checked={selectedGroupStudentIds.includes(student.id)} disabled={assignedGroupByStudent.has(student.id)} onChange={() => toggleGroupStudent(student.id)} type="checkbox" />
+                          <span>{student.name}</span>
+                          <small>{assignedGroupByStudent.has(student.id) ? `Already in ${assignedGroupByStudent.get(student.id)}` : student.subrole}</small>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="admin-form__actions enrollment-modal__actions">
+                    <button className="secondary-button" onClick={closeGroupModal} type="button">Cancel</button>
+                    <button className="primary-button" disabled={isSaving || !selectedGroupStudentIds.length} type="submit">{isSaving ? "Creating…" : `Create group (${selectedGroupStudentIds.length})`}</button>
+                  </div>
+                </form>
+              </section>
+            </div>
           )}
           </>
           )}
