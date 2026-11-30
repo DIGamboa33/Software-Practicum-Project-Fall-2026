@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { createPortal } from "react-dom";
 import {
   fetchStudentCases,
   fetchStudentPharmacyNotes,
@@ -1548,18 +1549,40 @@ export default function PharmacyNotesPage({
         </section>
       )}
 
-      {showInstructorPicker && (
-        <div style={modal}>
+      {showInstructorPicker && createPortal(
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 9999,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            background: "rgba(0, 0, 0, 0.6)",
+            padding: "20px",
+            boxSizing: "border-box",
+            overflow: "hidden",
+          }}
+        >
           <section
             className="panel data-panel"
             role="dialog"
             aria-modal="true"
             aria-labelledby="instructor-picker-title"
             style={{
+              position: "relative",
+              inset: "auto",
+              transform: "none",
+              margin: 0,
               width: "100%",
-              maxWidth: 450,
+              maxWidth: "560px",
+              maxHeight: "calc(100dvh - 40px)",
+              overflowY: "auto",
               boxSizing: "border-box",
-              padding: "1.5rem",
+              background: "#ffffff",
+              borderRadius: "16px",
+              padding: "28px",
+              flexShrink: 0,
             }}
           >
             <h2 id="instructor-picker-title">
@@ -1635,7 +1658,8 @@ export default function PharmacyNotesPage({
               </button>
             </div>
           </section>
-        </div>
+        </div>,
+        document.body
       )}
 
       {showPatient && (
