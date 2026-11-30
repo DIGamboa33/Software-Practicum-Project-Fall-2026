@@ -1013,7 +1013,7 @@ studentRouter.get("/assignments/:assignmentId/instructors",
   }
 );
 
-// Submit an individual Pharmacy note for instructor review.
+// Submit an individual note for instructor review.
 studentRouter.post("/notes/:noteId/submit", async (request, response) => {
   const authorization = request.headers.authorization;
 
@@ -1061,13 +1061,13 @@ studentRouter.post("/notes/:noteId/submit", async (request, response) => {
     });
   }
 
-  // Only Pharmacy notes can use this endpoint.
+  // Allow supported Pharmacy and Nursing notes.
   if (
-    note.discipline !== "Pharmacy" ||
-    !NOTE_TYPES.Pharmacy.includes(note.note_type)
+    !["Pharmacy", "Nursing"].includes(note.discipline) ||
+    !NOTE_TYPES[note.discipline]?.includes(note.note_type)
   ) {
     return response.status(400).json({
-      message: "This endpoint only supports Pharmacy notes.",
+      message: "This endpoint only supports Pharmacy and Nursing notes.",
     });
   }
 
