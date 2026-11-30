@@ -22,16 +22,29 @@ const STATUS_LABELS = {
   Draft: "In progress",
 };
 
-function InstructorFeedback({ grading }) {
+const SIMULATION_LABELS = {
+  notstarted: "Not started",
+  inprogress: "In progress",
+  waiting: "Step completed, waiting on the other roles",
+  complete: "Awaiting grade",
+};
+
+function InstructorFeedback({ grading, simulation = false, simulationState = "notstarted" }) {
   if (!grading || grading.rubric.length === 0) return null;
 
   const { review, rubric } = grading;
   const graded = Boolean(review) && grading.scoredCount === rubric.length;
 
-  const statusLabel = STATUS_LABELS[grading.noteStatus] || "Not started";
+  const statusLabel = simulation
+    ? graded
+      ? "Graded"
+      : SIMULATION_LABELS[simulationState] || "In progress"
+    : STATUS_LABELS[grading.noteStatus] || "Not started";
 
   // Late unless the work is approved or already waiting for review.
+  // Not shown for simulations: the due date is shared, and most roles have no note.
   const pastDue =
+    !simulation &&
     Boolean(grading.dueAt) &&
     new Date(grading.dueAt) < new Date() &&
     !["Approved", "Pending Review"].includes(grading.noteStatus);
@@ -90,10 +103,12 @@ function InstructorFeedback({ grading }) {
           </p>
         </div>
 
-        <div style={tile}>
-          <p style={tileLabel}>Attempts</p>
-          <p style={tileValue}>{grading.attempts}</p>
-        </div>
+        {!simulation && (
+          <div style={tile}>
+            <p style={tileLabel}>Attempts</p>
+            <p style={tileValue}>{grading.attempts}</p>
+          </div>
+        )}
 
         <div style={tile}>
           <p style={tileLabel}>Due</p>

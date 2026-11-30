@@ -1310,6 +1310,7 @@ instructorRouter.post("/classrooms/:classroomId/assignments", async (request, re
         allergies: cleanList(input.allergies),
         results: cleanText(input.results, 1000) || null,
         instructions: cleanText(input.instructions, 4000) || null,
+        is_graded: input.isGraded !== false,
         starting_encounter_status: "Scheduled",
         created_by: profile.id,
       })
@@ -1512,6 +1513,7 @@ instructorRouter.post("/classrooms/:classroomId/assignments", async (request, re
           allergies: cleanList(input.allergies),
           results: cleanText(input.results, 1000) || null,
           instructions: cleanText(input.instructions, 4000) || null,
+          is_graded: input.isGraded !== false,
           starting_encounter_status: "Scheduled",
           created_by: profile.id,
         })

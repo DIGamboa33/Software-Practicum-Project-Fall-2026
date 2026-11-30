@@ -149,6 +149,106 @@ function Row({ label, value }) {
   );
 }
 
+const SIMULATION_STATE_LABELS = {
+  notstarted: "Not started",
+  inprogress: "In progress",
+  waiting: "Step completed, waiting on the other roles",
+  complete: "Simulation complete",
+};
+
+function SimulationStatusCard({
+  stateKey,
+  dueAt,
+  graded = false,
+  isScored = false,
+  totalPoints,
+  totalMax,
+  rubric = [],
+}) {
+  const tile = {
+    padding: "12px 14px",
+    border: "1px solid #e2e8f0",
+    borderRadius: 10,
+    background: "#f8fafc",
+  };
+  const label = { margin: 0, fontSize: 12, color: "#64748b", fontWeight: 600 };
+  const value = { margin: "4px 0 0", fontSize: 17, fontWeight: 700 };
+  const due = dueAt
+    ? new Date(dueAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })
+    : "No due date";
+
+  const gradeText = !graded
+    ? "Not required"
+    : isScored
+      ? `${totalPoints} / ${totalMax}`
+      : "Not graded yet";
+
+  return (
+    <Card title="Status" fullWidth>
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
+          gap: 10,
+        }}
+      >
+        <div style={tile}>
+          <p style={label}>Your step</p>
+          <p style={value}>{SIMULATION_STATE_LABELS[stateKey] || "Not started"}</p>
+        </div>
+        <div style={tile}>
+          <p style={label}>{graded ? "Grade" : "Grading"}</p>
+          <p style={value}>{gradeText}</p>
+        </div>
+        <div style={tile}>
+          <p style={label}>Due</p>
+          <p style={value}>{due}</p>
+        </div>
+      </div>
+
+      {graded && rubric.length > 0 && (
+        <div
+          style={{
+            marginTop: 14,
+            padding: 14,
+            border: "1px solid #d6e4f7",
+            borderRadius: 10,
+            background: "#f0f6ff",
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 10 }}>
+            <strong>Rubric</strong>
+            <span style={{ color: "#64748b", fontSize: 14 }}>{totalMax} points</span>
+          </div>
+
+          {rubric.map((criterion, index) => {
+            const max = criterion.points ?? criterion.max_points ?? totalMax;
+            return (
+              <div
+                key={criterion.id ?? index}
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  padding: "12px 16px",
+                  background: "#fff",
+                  border: "1px solid #e2e8f0",
+                  borderRadius: 8,
+                  marginTop: index ? 8 : 0,
+                }}
+              >
+                <span>{criterion.description}</span>
+                <strong>
+                  {isScored ? totalPoints : "–"} / {max}
+                </strong>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function DataTable({ columns, rows, onRowClick }) {
   if (!rows.length) {
     return <p className="case-help-text">No records available.</p>;
@@ -535,8 +635,6 @@ export default function StudentCaseDetailPage({
   const roleInstructions = patient.step_instructions || simulation?.current?.instructions || "";
   const myStep = simulation?.steps?.find((step) => step.isMine);
   const roleLabel = patient.step_label || myStep?.label || "";
-  const hasInstructions = Boolean(patient.instructions?.trim() || roleInstructions.trim());
-  const visibleTabs = TABS.filter((item) => item !== "Instructions" || hasInstructions);
   
 
   function frontDeskValue(field, caseValue = null) {
@@ -805,6 +903,29 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
     </button>
   );
 
+  const SHARED_KEY_BY_STEP = {
+    front_desk_checkin: "front_desk",
+    nurse_intake: "nurse",
+    provider_visit: "provider",
+    billing: "billing",
+  };
+  const mySection =
+    simulation?.sharedData?.[SHARED_KEY_BY_STEP[simulation?.current?.stepKey]];
+  const hasStarted =
+    Boolean(mySection && Object.keys(mySection).length > 0) ||
+    Boolean(grading?.noteStatus);
+
+  let simulationState = "notstarted";
+  if (simulation?.status === "completed") simulationState = "complete";
+  else if (simulation?.current?.status === "done") simulationState = "waiting";
+  else if (hasStarted) simulationState = "inprogress";
+
+  const isScored =
+    Boolean(grading?.review) &&
+    grading?.scoredCount === grading?.rubric?.length;
+
+  const isSimulationCase = Boolean(patient.is_simulation || simulation);
+
   return (
     <div
       className="dashboard-page content-page"
@@ -950,7 +1071,7 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
               gap: 7,
             }}
           >
-            {visibleTabs.map((item) => {
+            {TABS.map((item) => {
               const isDisabledForNurseSim =
               (isFrontDeskSimulation && !["Overview", "Instructions"].includes(item)) ||
               (nurseSim.isNurseStep &&
@@ -1713,31 +1834,61 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
           )}
           
           {tab === "Instructions" && (
-            <Card title="Instructions" fullWidth>
-              <div style={{ marginTop: -22 }}>
-                {roleInstructions.trim() && (
-                  <div style={{ marginBottom: patient.instructions?.trim() ? 20 : 0 }}>
-                    <p style={{ margin: "0 0 4px", whiteSpace: "pre-wrap" }}>
-                      {roleInstructions}
-                    </p>
-                    <h3 style={{ margin: "0 0 4px", fontSize: 16 }}>
-                      Your role{roleLabel ? `: ${roleLabel}` : ""}
-                    </h3>
-                  </div>
-                )}
+            <>
+              <Card title="Instructions" fullWidth>
+                <div style={{ marginTop: -22 }}>
+                  {roleInstructions.trim() && (
+                    <div style={{ marginBottom: patient.instructions?.trim() ? 20 : 0 }}>
+                      <h3 style={{ margin: "0 0 4px", fontSize: 16 }}>
+                        Your role{roleLabel ? `: ${roleLabel}` : ""}
+                      </h3>
+                      <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>
+                        {roleInstructions}
+                      </p>
+                    </div>
+                  )}
 
-                {patient.instructions?.trim() && (
-                  <div>
-                    <h3 style={{ margin: "0 0 4px", fontSize: 16 }}>
-                      Case instructions
-                    </h3>
-                    <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>
-                      {patient.instructions}
+                  {patient.instructions?.trim() && (
+                    <div>
+                      <h3 style={{ margin: "0 0 4px", fontSize: 16 }}>
+                        Case instructions
+                      </h3>
+                      <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>
+                        {patient.instructions}
+                      </p>
+                    </div>
+                  )}
+
+                  {!roleInstructions.trim() && !patient.instructions?.trim() && (
+                    <p className="case-help-text" style={{ margin: 0 }}>
+                      No instructions were added for this case.
                     </p>
-                  </div>
-                )}
-              </div>
-            </Card>
+                  )}
+                </div>
+              </Card>
+
+              {isSimulationCase ? (
+                grading?.review && isScored && patient.is_graded !== false ? (
+                  <InstructorFeedback
+                    grading={grading}
+                    simulation
+                    simulationState={simulationState}
+                  />
+                ) : (
+                  <SimulationStatusCard
+                    stateKey={simulationState}
+                    dueAt={patient.due_at}
+                    graded={patient.is_graded !== false}
+                    isScored={isScored}
+                    totalPoints={grading?.totalPoints}
+                    totalMax={grading?.totalMax}
+                    rubric={grading?.rubric || []}
+                  />
+                )
+              ) : (
+                <InstructorFeedback grading={grading} />
+              )}
+            </>
           )}
 
           {tab === "Medications" && (
@@ -1888,7 +2039,47 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
 
           {tab === "Notes" && (
             <>
-              <InstructorFeedback grading={grading} />
+              {grading?.rubric?.length > 0 &&
+                ["Returned", "Approved"].includes(grading.noteStatus) && (
+                  <section
+                    className="panel data-panel"
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: 12,
+                      padding: "18px 22px",
+                      marginBottom: 12,
+                      borderLeft: `4px solid ${
+                      grading.noteStatus === "Returned" ? "#f59e0b" : MINT
+                    }`,
+                  }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                      <span
+                        className="status-badge"
+                        style={{ fontSize: 18, fontWeight: 700, padding: "6px 14px" }}
+                      >
+                        {grading.noteStatus === "Returned" ? "Returned for revision" : "Approved"}
+                      </span>
+                      <span style={{ fontSize: 16 }}>
+                        {grading.noteStatus === "Returned"
+                          ? "Your instructor left feedback on your note."
+                          : "Your instructor has reviewed your note."}
+                      </span>
+                    </div>
+
+                    <button
+                      className="primary-button"
+                      onClick={() => setTab("Instructions")}
+                      style={{ padding: "8px 14px", fontSize: 14 }}
+                      type="button"
+                    >
+                      View grade and feedback
+                    </button>
+                  </section>
+                )}
 
               {user?.subrole === "Nursing" ? (
                 <NursingNotesPage
