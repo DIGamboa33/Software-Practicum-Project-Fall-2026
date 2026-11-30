@@ -33,17 +33,8 @@ function StudentClassesPage() {
     };
   }, []);
   
-  // temporary handle route to billing and frontdesk
-
   const handleOpenClassroom = (classroom) => {
-    
-    if (classroom.discipline_subrole_id === 11) {
-      navigate("/student/billing"); 
-    } else if (classroom.discipline_subrole_id === 10) {
-      navigate("/student/frontdesk"); 
-    } else {
-      navigate(`/student/class?id=${classroom.id}`);
-    }
+    navigate(`/student/class?id=${classroom.id}`);
   };
 
   const classesByTerm = useMemo(() => Object.entries(classes.reduce((totals, classroom) => {

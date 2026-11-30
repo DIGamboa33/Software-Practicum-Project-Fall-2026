@@ -1865,19 +1865,36 @@ studentRouter.get("/classes/:classroomId", async (request, response) => {
   let latestReviewByNote = new Map();
   let scoreByReview = new Map();
   let possiblePointsByCase = new Map();
+  let simulationStepByAssignment = new Map();
 
   if (assignmentIds.length) {
-    const { data: notes, error: notesError } = await supabaseAdmin
-      .schema("learning")
-      .from("notes")
-      .select("id, assignment_id, status, updated_at")
-      .in("assignment_id", assignmentIds)
-      .order("updated_at", { ascending: false });
+    const [notesResult, simulationStepsResult] = await Promise.all([
+      supabaseAdmin
+        .schema("learning")
+        .from("notes")
+        .select("id, assignment_id, status, updated_at")
+        .in("assignment_id", assignmentIds)
+        .order("updated_at", { ascending: false }),
+      supabaseAdmin
+        .schema("learning")
+        .from("simulation_steps")
+        .select("assignment_id, step_key, status")
+        .in("assignment_id", assignmentIds),
+    ]);
+    const { data: notes, error: notesError } = notesResult;
 
     if (notesError) {
       console.error("Unable to load class notes:", notesError.message);
       return response.status(500).json({ message: "Unable to load this class." });
     }
+
+    if (simulationStepsResult.error) {
+      console.error("Unable to load simulation steps:", simulationStepsResult.error.message);
+      return response.status(500).json({ message: "Unable to load this class." });
+    }
+    simulationStepByAssignment = new Map(
+      (simulationStepsResult.data || []).map((step) => [step.assignment_id, step]),
+    );
 
     for (const note of notes || []) {
       if (!latestNoteByAssignment.has(note.assignment_id)) {
@@ -1968,6 +1985,8 @@ studentRouter.get("/classes/:classroomId", async (request, response) => {
       assignedAt: assignment.created_at,
       updatedAt: assignment.updated_at,
       noteStatus: note?.status || "Not started",
+      simulationStepKey: simulationStepByAssignment.get(assignment.id)?.step_key || null,
+      simulationStepStatus: simulationStepByAssignment.get(assignment.id)?.status || null,
       feedback: review
         ? {
             decision: review.decision,
