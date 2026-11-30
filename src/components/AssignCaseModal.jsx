@@ -396,6 +396,7 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
       noteType: form.noteType,
       dueAt: form.dueAt ? new Date(form.dueAt).toISOString() : null,
       patientCase: {
+          patientRecordId: patientRecordId || null,
         title: form.title,
         patientName: form.patientName,
         dateOfBirth: keep("dateOfBirth", form.dateOfBirth),

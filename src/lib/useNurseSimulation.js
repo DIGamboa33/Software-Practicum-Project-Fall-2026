@@ -25,7 +25,10 @@ export function useNurseSimulation({ assignmentId, patient }) {
   const {
     isSimulation,
     current,
+    loading,
+    error,
     canEdit,
+    sharedData,
     valueFor,
     save,
     complete,
@@ -171,11 +174,16 @@ export function useNurseSimulation({ assignmentId, patient }) {
 
   return {
     isSimulation,
+    sharedData,
     stepKey,
     isNurseStep,
     canEdit,
     canEditNurse,
     valueFor,
+    loading,
+    error,
+    save,
+    complete,
     saveNurseSection,
     chiefComplaintField,
     symptomsField,
