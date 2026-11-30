@@ -360,7 +360,6 @@ export default function PharmacyNotesPage({
   selectedCaseId,
   embedded = false,
   simulationReadOnly = false,
-  nursingHandoff = null,
   onSelectNote,
   onSubmissionStatusChange,
 }) {
@@ -1008,49 +1007,6 @@ export default function PharmacyNotesPage({
       )}
 
       {error && <p role="alert">{error}</p>}
-
-      {nursingHandoff && (
-        <section className="panel data-panel" style={{ padding: 18, marginBottom: 20 }}>
-          <div className="case-section-heading">
-            <h2>Nursing Handoff</h2>
-          </div>
-
-          <p style={{ color: "#64748b", fontSize: 13 }}>
-            Patient information recorded by Nursing during this simulation.
-            This information is read-only for Pharmacy.
-          </p>
-
-          <div style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-            gap: 16
-          }}>
-            {[
-              ["Chief Complaint", nursingHandoff.chief_complaint],
-              ["Symptoms", nursingHandoff.symptoms],
-              ["Allergies", nursingHandoff.allergies],
-              ["Medical History", nursingHandoff.medical_history],
-            ].map(([label, value]) => (
-              <div key={label}>
-                <strong style={{ fontSize: 13 }}>{label}</strong>
-                <p style={{ fontSize: 14, marginTop: 5, color: "#475569" }}>
-                  {value == null || value === ""
-                    ? "Not recorded"
-                    : Array.isArray(value)
-                      ? value.map(item =>
-                          typeof item === "object"
-                            ? item.name || item.medication_name || JSON.stringify(item)
-                            : item
-                        ).join(", ")
-                      : typeof value === "object"
-                        ? JSON.stringify(value)
-                        : value}
-                </p>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
 
       {!draft ? (
         <section className="panel data-panel">
