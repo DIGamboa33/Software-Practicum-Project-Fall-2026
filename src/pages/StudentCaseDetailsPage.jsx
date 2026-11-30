@@ -2123,11 +2123,6 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                   simulationReadOnly={
                     nurseSim.isSimulation && !canEditSpecialist
                   }
-                  nursingHandoff={
-                    nurseSim.isSimulation
-                      ? nurseSim.sharedData?.nurse ?? null
-                      : null
-                  }
                   embedded
                 />
               )}
