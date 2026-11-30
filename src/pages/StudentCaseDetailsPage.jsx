@@ -356,7 +356,9 @@ export default function StudentCaseDetailPage({
   const [updating, setUpdating] = useState(false);
   const [error, setError] = useState("");
   const [noteCount, setNoteCount] = useState(0);
+  const [vitalStatus, setVitalStatus] = useState("");
   const [vitalsList, setVitalsList] = useState([]);
+
   const [selectedVitalModal, setSelectedVitalModal] = useState(null);
   const [ordersList, setOrdersList] = useState([])
   const [selectedLabOrderModal, setSelectedLabOrderModal] = useState(null);
@@ -382,6 +384,7 @@ export default function StudentCaseDetailPage({
     setAttachedLabOrderIds([]);
     setPickerError("");
     setAttachmentStatus("");
+    setVitalStatus("");
   }, [patient?.assignment_id, tab]);
 
   useEffect(() => {
@@ -693,7 +696,7 @@ export default function StudentCaseDetailPage({
       const { warnings, ...payload } = formData;
       const savedRecord = await createStudentVital(patient.assignment_id, payload);
       setVitalsList((prev) => [savedRecord, ...prev]);
-      alert("Vitals recorded successfully!");
+      setVitalStatus("Vitals recorder Successfully");
     } catch (err) {
       setError("Failed to save vitals entry.");
     }
@@ -2142,6 +2145,11 @@ export default function StudentCaseDetailPage({
                     )}
                   </div>
                 </form>
+              )}
+              {vitalStatus && (
+                <p role="status" style={{ color: "#2e7665", marginBottom: 12 }}>
+                  {vitalStatus}
+                </p>
               )}
 
               {(!nurseSim.isSimulation || nurseSim.canEditNurse) && (
