@@ -202,6 +202,41 @@ export default function StudentCaseDetailPage({
     patient,
   });
 
+  const isSpecialistStep =
+  nurseSim.isSimulation &&
+  nurseSim.stepKey === "provider_visit";
+
+  const canEditSpecialist =
+    isSpecialistStep && nurseSim.canEdit;
+  
+  const [completingSpecialist, setCompletingSpecialist] = useState(false);
+  const [specialistError, setSpecialistError] = useState("");
+  const [specialistMessage, setSpecialistMessage] = useState("");
+  
+
+  async function completeSpecialistStep() {
+    if (!canEditSpecialist) return;
+
+    if (!specialistNoteSubmitted) {
+      setSpecialistError("Submit your Pharmacy note before completing this step.");
+      return;
+    }
+
+    try {
+      setCompletingSpecialist(true);
+      setSpecialistError("");
+      setSpecialistMessage("");
+
+      await nurseSim.complete();
+
+      setSpecialistMessage("Specialist step completed.");
+    } catch (error) {
+      setSpecialistError(error.message || "Unable to complete specialist step.");
+    } finally {
+      setCompletingSpecialist(false);
+    }
+  }
+
   const [tab, setTab] = useState("Overview");
   const [collapsed, setCollapsed] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -220,6 +255,8 @@ export default function StudentCaseDetailPage({
   const [pickerError, setPickerError] = useState("");
 
   const [activeNote, setActiveNote] = useState(null);
+  const [specialistNoteSubmitted, setSpecialistNoteSubmitted] =
+    useState(false);
   const [attachmentStatus, setAttachmentStatus] = useState("");
   const [savingAttachments, setSavingAttachments] = useState(false);
 
@@ -488,13 +525,23 @@ export default function StudentCaseDetailPage({
     ? patient.referrals
     : [];
 
-  const vitals = Array.isArray(patient.vitals)
-    ? sortRecent(patient.vitals, [
+    const caseVitals = Array.isArray(patient.vitals)
+      ? sortRecent(patient.vitals, [
+          "recorded_at",
+          "measured_at",
+          "date",
+        ])[0]
+      : patient.vitals ?? patient.current_vitals;
+
+    const simulationVitals = sortRecent(vitalsList, [
       "recorded_at",
+      "created_at",
       "measured_at",
-      "date",
-    ])[0]
-    : patient.vitals ?? patient.current_vitals;
+    ])[0];
+
+    const vitals = nurseSim.isSimulation
+      ? simulationVitals ?? caseVitals
+      : caseVitals;
 
   const handleSaveVital = async (formData) => {
     try {
@@ -827,8 +874,11 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
           >
             {TABS.map((item) => {
               const isDisabledForNurseSim =
-                nurseSim.isNurseStep &&
-                ["Labs", "Notes"].includes(item);
+              (nurseSim.isNurseStep &&
+                ["Labs", "Notes"].includes(item)) ||
+
+              (isSpecialistStep &&
+                ["Appointments", "Referrals", "Vitals"].includes(item));
 
               return (
                 <button
@@ -958,6 +1008,24 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                   {nurseSim.completingStep ? "Completing..." : "Complete Step"}
                 </button>
               )}
+
+            {canEditSpecialist && (
+              <button
+                type="button"
+                className="primary-button"
+                disabled={!specialistNoteSubmitted || completingSpecialist}
+                onClick={completeSpecialistStep}
+                style={{
+                  padding: "8px 12px",
+                  fontSize: 12,
+                  fontWeight: 600,
+                }}
+              >
+                {completingSpecialist
+                  ? "Completing..."
+                  : "Complete Specialist Step"}
+              </button>
+            )}
             </div>
 
 
@@ -972,6 +1040,19 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
               {nurseSim.statusMessage}
             </p>
           )}
+
+          {specialistError && (
+            <p role="alert" style={{ color: "#d9534f" }}>
+              {specialistError}
+            </p>
+          )}
+
+          {specialistMessage && (
+            <p role="status" style={{ color: "#198754" }}>
+              {specialistMessage}
+            </p>
+          )}
+
           {tab === "Overview" && (
             <>
               <div
@@ -1110,7 +1191,7 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                       <div className="overview-record">
                         <strong>
                           Medical History &amp; Active Conditions
-                          {nurseSim.isNurseStep &&
+                          {nurseSim.isSimulation &&
                           nurseSim.medicalHistoryField.fromCase
                             ? " · from case file"
                             : ""}
@@ -1118,7 +1199,7 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
 
                         <Value
                           value={
-                            nurseSim.isNurseStep
+                            nurseSim.isSimulation
                               ? nurseSim.medicalHistoryField.value
                               : patient.medical_history ??
                                 patient.history ??
@@ -1280,14 +1361,14 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                   <Card
                     title="Allergies"
                     action={
-                      nurseSim.isNurseStep &&
+                      nurseSim.isSimulation &&
                       nurseSim.allergiesField.fromCase ? (
                         <span className="status-badge">from case file</span>
                       ) : null
                     }
                   >
                     {(() => {
-                      const activeAllergies = nurseSim.isNurseStep
+                      const activeAllergies = nurseSim.isSimulation
                         ? nurseSim.allergiesField.value
                         : patient.allergies;
 
@@ -1488,7 +1569,7 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
               medications={patient.medications}
               assignmentId={patient.assignment_id}
               isSimulation={nurseSim.isSimulation}
-              canEdit={nurseSim.canEdit}
+              canEdit={nurseSim.canEditNurse}
               savedReconciliation={nurseSim.medReconField.value}
               onSaveReconciliation={nurseSim.saveNurseSection}
             />
@@ -1584,7 +1665,7 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                 </form>
               )}
 
-              {(!nurseSim.isNurseStep || nurseSim.canEditNurse) && (
+              {(!nurseSim.isSimulation || nurseSim.canEditNurse) && (
                 <VitalEntryForm
                   patientAge={patient.patient_age}
                   onSubmitVital={handleSaveVital}
@@ -1618,7 +1699,11 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                   vital={selectedVitalModal}
                   patientAge={patient.patient_age}
                   onClose={() => setSelectedVitalModal(null)}
-                  onDelete={handleDeleteVital}
+                  onDelete={
+                    !nurseSim.isSimulation || nurseSim.canEditNurse
+                      ? handleDeleteVital
+                      : undefined
+                  }
                 />
               )}
             </div>
@@ -1641,8 +1726,17 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                   user={user}
                   onNavigate={onNavigate}
                   onSelectNote={setActiveNote}
-                embedded
-                  />
+                  onSubmissionStatusChange={setSpecialistNoteSubmitted}
+                  simulationReadOnly={
+                    nurseSim.isSimulation && !canEditSpecialist
+                  }
+                  nursingHandoff={
+                    nurseSim.isSimulation
+                      ? nurseSim.sharedData?.nurse ?? null
+                      : null
+                  }
+                  embedded
+                />
               )}
 
               {activeNoteId && (
@@ -2150,7 +2244,7 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
           {tab === "Referrals" && (
             <ReferralsCasePage
               referrals={referrals}
-              isSimulation={nurseSim.isNurseStep}
+              isSimulation={nurseSim.isSimulation}
               canEdit={nurseSim.canEditNurse}
               referralField={nurseSim.referralField}
               onSaveReferral={nurseSim.saveNurseSection}
