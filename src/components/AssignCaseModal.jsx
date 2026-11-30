@@ -190,7 +190,9 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
 
   const [mode, setMode] = useState("case");
   const [stepStudents, setStepStudents] = useState(EMPTY_STEPS);
-    const [stepInstructions, setStepInstructions] = useState(EMPTY_STEP_TEXT);
+  const [stepInstructions, setStepInstructions] = useState(EMPTY_STEP_TEXT);
+  const [graded, setGraded] = useState(true);
+  const [maxPoints, setMaxPoints] = useState("100");
 
   const [patients, setPatients] = useState([]);
   const [patientRecordId, setPatientRecordId] = useState("");
@@ -341,7 +343,7 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
             payload: {
             form, removed, medications, allergies, history, criteria,
             audience, groupId, individualIds, patientRecordId,
-            mode, stepStudents, stepInstructions,
+            mode, stepStudents, stepInstructions, graded, maxPoints,
             },
         });
         setDraftId(result.id);
@@ -375,6 +377,8 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
         setMode(p.mode || "case");
         setStepStudents(p.stepStudents || EMPTY_STEPS);
         setStepInstructions(p.stepInstructions || EMPTY_STEP_TEXT);
+        setGraded(p.graded ?? true);
+        setMaxPoints(p.maxPoints ?? "100");
     }
 
     async function handleSubmit(event) {
@@ -382,6 +386,10 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
 
     if (isSimulation && !stepsReady) {
       setError("Choose a student for every step.");
+      return;
+    }
+    if (isSimulation && graded && !(Number(maxPoints) > 0)) {
+      setError("Enter the maximum points.");
       return;
     }
     if (!isSimulation && !selectedIds.length) {
@@ -396,24 +404,33 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
       noteType: form.noteType,
       dueAt: form.dueAt ? new Date(form.dueAt).toISOString() : null,
       patientCase: {
-          patientRecordId: patientRecordId || null,
+        patientRecordId: isSimulation ? null : patientRecordId || null,
         title: form.title,
         patientName: form.patientName,
-        dateOfBirth: keep("dateOfBirth", form.dateOfBirth),
-        patientAge: age,
-        patientSex: keep("patientSex", form.patientSex),
-        chiefComplaint: keep("chiefComplaint", form.chiefComplaint),
-        history: visibleTexts(history).join("; "),
-        medications: visibleTexts(medications),
-        allergies: visibleTexts(allergies),
-        results: keep("results", form.results),
+        dateOfBirth: isSimulation ? "" : keep("dateOfBirth", form.dateOfBirth),
+        patientAge: isSimulation ? "" : age,
+        patientSex: isSimulation ? "" : keep("patientSex", form.patientSex),
+        chiefComplaint: isSimulation ? "" : keep("chiefComplaint", form.chiefComplaint),
+        history: isSimulation ? "" : visibleTexts(history).join("; "),
+        medications: isSimulation ? [] : visibleTexts(medications),
+        allergies: isSimulation ? [] : visibleTexts(allergies),
+        results: isSimulation ? "" : keep("results", form.results),
         instructions: form.instructions,
+        isGraded: isSimulation ? graded : true,
       },
-      expectations: {
-        expectedDiagnoses: lines(form.expectedDiagnoses),
-        instructorNotes: form.instructorNotes,
-        rubricCriteria: criteria.filter((item) => item.description.trim()),
-      },
+      expectations: isSimulation
+        ? {
+            expectedDiagnoses: [],
+            instructorNotes: "",
+            rubricCriteria: graded
+              ? [{ description: "Overall score", points: Number(maxPoints) }]
+              : [],
+          }
+        : {
+            expectedDiagnoses: lines(form.expectedDiagnoses),
+            instructorNotes: form.instructorNotes,
+            rubricCriteria: criteria.filter((item) => item.description.trim()),
+          },
     };
 
     try {
@@ -607,6 +624,8 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
           <section className="panel assign-modal__section">
             <h3>Patient case</h3>
 
+          {!isSimulation && (
+            <>
             <label>
               Start from an existing patient (optional)
               <select
@@ -625,6 +644,8 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
             <p className="create-class-form__hint">
               Prefilled details are a copy. Remove anything the student should not see. Phone and address are not copied.
             </p>
+            </>
+          )}
 
             <label>
               Case title
@@ -635,6 +656,8 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
               <input name="patientName" onChange={update} required value={form.patientName} />
             </label>
 
+          {!isSimulation && (
+            <>
             <div className="assign-grid">
               <Slot
                 id="dateOfBirth"
@@ -688,6 +711,8 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
             >
               <textarea id="results" name="results" onChange={update} rows={2} value={form.results} />
             </Slot>
+             </>
+            )}
           </section>
 
           {/* 3. Note and due date */}
@@ -722,7 +747,37 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
             </label>
           </section>
 
+          {/* Grading (simulations only) */}
+          {isSimulation && (
+            <section className="panel assign-modal__section">
+              <h3>Grading</h3>
+              <fieldset className="assign-audience">
+                <legend>Is this simulation graded?</legend>
+                <label>
+                  <input checked={graded} name="graded" onChange={() => setGraded(true)} type="radio" />
+                  Graded (points)
+                </label>
+                <label>
+                  <input checked={!graded} name="graded" onChange={() => setGraded(false)} type="radio" />
+                  Not graded
+                </label>
+              </fieldset>
+              {graded && (
+                <label>
+                  Maximum points
+                  <input
+                    min="1"
+                    onChange={(event) => setMaxPoints(event.target.value)}
+                    type="number"
+                    value={maxPoints}
+                  />
+                </label>
+              )}
+            </section>
+          )}
+
           {/* 4. Expected answers */}
+          {!isSimulation && (
           <section className="panel assign-modal__section">
             <h3>Expected answers and rubric</h3>
             <p className="create-class-form__hint">Only instructors can see the answer key.</p>
@@ -774,6 +829,7 @@ function AssignCaseModal({ classrooms, initialDetail, onClose, onAssigned }) {
               <textarea name="instructorNotes" onChange={update} rows={2} value={form.instructorNotes} />
             </label>
           </section>
+          )}
 
           {error && <p role="alert">{error}</p>}
         </div>

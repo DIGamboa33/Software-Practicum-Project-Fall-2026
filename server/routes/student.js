@@ -109,6 +109,7 @@ studentRouter.get("/cases", async (request, response) => {
     .select(`
       id,
       encounter_status,
+      due_at, 
       case:cases (
         id,
         title,
@@ -117,6 +118,7 @@ studentRouter.get("/cases", async (request, response) => {
         patient_sex,
         chief_complaint,
         instructions,
+        is_graded,
         history,
         medications,
         allergies,
@@ -169,8 +171,10 @@ try {
         ...assignment.case,
         assignment_id: assignment.id,
         encounter_status: assignment.encounter_status,
+        due_at: assignment.due_at,
         step_instructions: stepByAssignment.get(assignment.id)?.instructions || "",
         step_label: stepByAssignment.get(assignment.id)?.label || "",
+        is_simulation: stepByAssignment.has(assignment.id),
       };
 
       // Preserve cases without a linked patient.
