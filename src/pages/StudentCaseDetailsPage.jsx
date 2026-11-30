@@ -1007,6 +1007,31 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
         </section>
       )}
 
+      {isSpecialistStep && (
+        <section
+          className="panel data-panel"
+          style={{
+            marginBottom: 16,
+            padding: "16px 20px",
+            borderLeft: "4px solid #78e3d1",
+          }}
+        >
+          <h3 style={{ margin: "0 0 8px" }}>
+            Simulation Mode: Pharmacy Specialist
+          </h3>
+
+          <p style={{ margin: "0 0 8px" }}>
+            {canEditSpecialist
+              ? "Complete and submit your clinical note before transferring the encounter to Billing."
+              : "Your Specialist step is read-only."}
+          </p>
+
+          <span className="status-badge">
+            Step 3 of 4
+          </span>
+        </section>
+      )}
+
       <div
         className="patient-workspace"
         style={{
@@ -1230,7 +1255,7 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
               >
                 {completingSpecialist
                   ? "Completing..."
-                  : "Complete Specialist Step"}
+                  : "Complete & Send to Billing"}
               </button>
             )}
             </div>
