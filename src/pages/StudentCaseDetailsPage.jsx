@@ -316,8 +316,8 @@ export default function StudentCaseDetailPage({
     !nurseSim.error;
 
   const isSpecialistStep =
-  nurseSim.isSimulation &&
-  nurseSim.stepKey === "provider_visit";
+    nurseSim.isSimulation &&
+    nurseSim.stepKey === "provider_visit";
 
   const canEditSpecialist =
     isSpecialistStep && nurseSim.canEdit;
@@ -356,7 +356,9 @@ export default function StudentCaseDetailPage({
   const [updating, setUpdating] = useState(false);
   const [error, setError] = useState("");
   const [noteCount, setNoteCount] = useState(0);
+  const [vitalStatus, setVitalStatus] = useState("");
   const [vitalsList, setVitalsList] = useState([]);
+
   const [selectedVitalModal, setSelectedVitalModal] = useState(null);
   const [ordersList, setOrdersList] = useState([])
   const [selectedLabOrderModal, setSelectedLabOrderModal] = useState(null);
@@ -382,6 +384,7 @@ export default function StudentCaseDetailPage({
     setAttachedLabOrderIds([]);
     setPickerError("");
     setAttachmentStatus("");
+    setVitalStatus("");
   }, [patient?.assignment_id, tab]);
 
   useEffect(() => {
@@ -635,7 +638,7 @@ export default function StudentCaseDetailPage({
   const roleInstructions = patient.step_instructions || simulation?.current?.instructions || "";
   const myStep = simulation?.steps?.find((step) => step.isMine);
   const roleLabel = patient.step_label || myStep?.label || "";
-  
+
 
   function frontDeskValue(field, caseValue = null) {
     if (!nurseSim.isSimulation) return caseValue;
@@ -669,23 +672,23 @@ export default function StudentCaseDetailPage({
     ? patient.referrals
     : [];
 
-    const caseVitals = Array.isArray(patient.vitals)
-      ? sortRecent(patient.vitals, [
-          "recorded_at",
-          "measured_at",
-          "date",
-        ])[0]
-      : patient.vitals ?? patient.current_vitals;
-
-    const simulationVitals = sortRecent(vitalsList, [
+  const caseVitals = Array.isArray(patient.vitals)
+    ? sortRecent(patient.vitals, [
       "recorded_at",
-      "created_at",
       "measured_at",
-    ])[0];
+      "date",
+    ])[0]
+    : patient.vitals ?? patient.current_vitals;
 
-    const vitals = nurseSim.isSimulation
-      ? simulationVitals ?? caseVitals
-      : caseVitals;
+  const simulationVitals = sortRecent(vitalsList, [
+    "recorded_at",
+    "created_at",
+    "measured_at",
+  ])[0];
+
+  const vitals = nurseSim.isSimulation
+    ? simulationVitals ?? caseVitals
+    : caseVitals;
 
   const handleSaveVital = async (formData) => {
     try {
@@ -693,7 +696,7 @@ export default function StudentCaseDetailPage({
       const { warnings, ...payload } = formData;
       const savedRecord = await createStudentVital(patient.assignment_id, payload);
       setVitalsList((prev) => [savedRecord, ...prev]);
-      alert("Vitals recorded successfully!");
+      setVitalStatus("Vitals recorder Successfully");
     } catch (err) {
       setError("Failed to save vitals entry.");
     }
@@ -733,7 +736,7 @@ export default function StudentCaseDetailPage({
     return String(name ?? "").trim().toLowerCase();
   }
 
-async function persistAttachments(nextVitalId, nextLabOrderIds) {
+  async function persistAttachments(nextVitalId, nextLabOrderIds) {
     //console.log("[DEBUG] persistAttachments entry:", { activeNoteId, noteStatus: activeNote?.status, isNoteLocked, savingAttachments, nextVitalId, nextLabOrderIds });
     setAttachmentStatus("");
 
@@ -1031,6 +1034,32 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
           </span>
         </section>
       )}
+      {nurseSim.isNurseStep && (
+        <section
+          className="panel data-panel"
+          style={{
+            marginBottom: 16,
+            padding: "16px 20px",
+            borderLeft: "4px solid #78e3d1",
+          }}
+        >
+          <h3 style={{ margin: "0 0 8px" }}>
+            Simulation Mode: Nursing
+          </h3>
+
+          <p style={{ margin: "0 0 8px" }}>
+            {nurseSim.canEditNurse
+              ? "Your Nursing step is active: complete chief complaint/symptoms, vitals, allergies, medical history, medication reconciliation, and referrals before transferring the encounter to the Specialist."
+              : nurseSim.loading
+                ? "Your Nursing step is refreshing simulation status..."
+                : "Your Nursing step is complete and read-only."}
+          </p>
+
+          <span className="status-badge">
+            Step 2 of 4
+          </span>
+        </section>
+      )}
 
       <div
         className="patient-workspace"
@@ -1098,12 +1127,12 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
           >
             {TABS.map((item) => {
               const isDisabledForNurseSim =
-              (isFrontDeskSimulation && !["Overview", "Instructions"].includes(item)) ||
-              (nurseSim.isNurseStep &&
-                ["Labs", "Notes"].includes(item)) ||
+                (isFrontDeskSimulation && !["Overview", "Instructions"].includes(item)) ||
+                (nurseSim.isNurseStep &&
+                  ["Labs", "Notes"].includes(item)) ||
 
-              (isSpecialistStep &&
-                ["Appointments", "Referrals", "Vitals"].includes(item));
+                (isSpecialistStep &&
+                  ["Appointments", "Referrals", "Vitals"].includes(item));
 
               return (
                 <button
@@ -1201,63 +1230,84 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
               </span>
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            {ACTIONS[encounter] &&
-              (!isFrontDeskSimulation ||
-                (canEditFrontDesk && encounter === "Scheduled")) && (
-              <button
-                type="button"
-                className="primary-button"
-                disabled={
-                  updating ||
-                  nurseSim.loading ||
-                  Boolean(nurseSim.error) ||
-                  (nurseSim.isSimulation && !nurseSim.canEdit)
-                }
-                onClick={advanceStatus}
-                style={{
-                  padding: "8px 12px",
-                  fontSize: 12,
-                  flexShrink: 0,
-                }}
-              >
-                {updating
-                  ? "Updating..."
-                  : ACTIONS[encounter]}
-              </button>
-            )}
-            { nurseSim.canEditNurse && (
+              {ACTIONS[encounter] &&
+                (!isFrontDeskSimulation ||
+                  (canEditFrontDesk && encounter === "Scheduled")) && (
+                  <button
+                    type="button"
+                    className="primary-button"
+                    disabled={
+                      updating ||
+                      nurseSim.loading ||
+                      Boolean(nurseSim.error) ||
+                      (nurseSim.isSimulation && !nurseSim.canEdit)
+                    }
+                    onClick={advanceStatus}
+                    style={{
+                      padding: "8px 12px",
+                      fontSize: 12,
+                      flexShrink: 0,
+                    }}
+                  >
+                    {updating
+                      ? "Updating..."
+                      : ACTIONS[encounter]}
+                  </button>
+                )}
+              {nurseSim.canEditNurse && (
+                <>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={
+                      nurseSim.savingDraft ||
+                      nurseSim.savingIntake ||
+                      nurseSim.savingAllergiesHistory ||
+                      nurseSim.completingStep
+                    }
+                    onClick={nurseSim.saveNurseDraft}
+                    style={{
+                      padding: "8px 12px",
+                      fontSize: 12,
+                      flexShrink: 0,
+                    }}
+                  >
+                    {nurseSim.savingDraft ? "Saving Draft..." : "Save Draft"}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="primary-button"
+                    disabled={nurseSim.completingStep}
+                    onClick={() => nurseSim.setConfirmCompleteOpen(true)}
+                    style={{
+                      padding: "8px 12px",
+                      fontSize: 12,
+                      flexShrink: 0,
+                    }}
+                  >
+                    {nurseSim.completingStep ? "Completing..." : "Complete Step"}
+                  </button>
+                </>
+              )}
+
+              {canEditSpecialist && (
                 <button
                   type="button"
                   className="primary-button"
-                  disabled={nurseSim.completingStep}
-                  onClick={nurseSim.completeNurseStep}
+                  disabled={!specialistNoteSubmitted || completingSpecialist}
+                  onClick={completeSpecialistStep}
                   style={{
                     padding: "8px 12px",
                     fontSize: 12,
-                    flexShrink: 0,
+                    fontWeight: 600,
                   }}
                 >
-                  {nurseSim.completingStep ? "Completing..." : "Complete Step"}
+                  {completingSpecialist
+                    ? "Completing..."
+                    : "Complete & Send to Billing"}
                 </button>
               )}
-
-            {canEditSpecialist && (
-              <button
-                type="button"
-                className="primary-button"
-                disabled={!specialistNoteSubmitted || completingSpecialist}
-                onClick={completeSpecialistStep}
-                style={{
-                  padding: "8px 12px",
-                  fontSize: 12,
-                  fontWeight: 600,
-                }}
-              >
-                {completingSpecialist
-                  ? "Completing..."
-                  : "Complete & Send to Billing"}
-              </button>
-            )}
             </div>
 
 
@@ -1271,6 +1321,66 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
             <p role="status" style={{ color: "#2e7665", marginBottom: 12 }}>
               {nurseSim.statusMessage}
             </p>
+          )}
+          {nurseSim.confirmCompleteOpen && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="complete-nurse-step-disclaimer-title"
+              style={{
+                position: "fixed",
+                inset: 0,
+                background: "rgba(0, 0, 0, 0.45)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                padding: 16,
+                zIndex: 1100,
+              }}
+            >
+              <div
+                className="panel data-panel"
+                style={{
+                  maxWidth: 460,
+                  width: "100%",
+                  padding: 20,
+                  background: "#fff",
+                  borderRadius: 12,
+                }}
+              >
+                <h3
+                  id="complete-nurse-step-disclaimer-title"
+                  style={{ margin: "0 0 8px" }}
+                >
+                  Complete Nursing Step?
+                </h3>
+                <p style={{ margin: "0 0 16px", fontSize: 14 }}>
+                  Once you complete your Nursing step, everything will become{" "}
+                  <strong>read-only</strong> and you will no longer be able to edit
+                  or save changes.
+                </p>
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={nurseSim.completingStep}
+                    onClick={() => nurseSim.setConfirmCompleteOpen(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="primary-button"
+                    disabled={nurseSim.completingStep}
+                    onClick={nurseSim.completeNurseStep}
+                  >
+                    {nurseSim.completingStep
+                      ? "Completing..."
+                      : "Yes, Complete Step"}
+                  </button>
+                </div>
+              </div>
+            </div>
           )}
 
           {specialistError && (
@@ -1311,8 +1421,8 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                     </h3>
                     {(nurseSim.allergiesField.fromCase ||
                       nurseSim.medicalHistoryField.fromCase) && (
-                      <span className="status-badge">from case file</span>
-                    )}
+                        <span className="status-badge">from case file</span>
+                      )}
                   </div>
 
                   <div style={{ display: "grid", gap: 12 }}>
@@ -1442,7 +1552,7 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                         <strong>
                           Medical History &amp; Active Conditions
                           {nurseSim.isSimulation &&
-                          nurseSim.medicalHistoryField.fromCase
+                            nurseSim.medicalHistoryField.fromCase
                             ? " · from case file"
                             : ""}
                         </strong>
@@ -1452,8 +1562,8 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                             nurseSim.isSimulation
                               ? nurseSim.medicalHistoryField.value
                               : patient.medical_history ??
-                                patient.history ??
-                                patient.diagnoses
+                              patient.history ??
+                              patient.diagnoses
                           }
                         />
                       </div>
@@ -1472,39 +1582,54 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                     title="Current Medications"
                     action={viewAll("Medications")}
                   >
-                    {Array.isArray(patient.medications) &&
-                    patient.medications.length > 0 ? (
-                      <div className="overview-record-list">
-                        {patient.medications.map((medication, index) => {
-                          const text = String(medication);
+                    {(() => {
+                      const overviewMedications = nurseSim.isNurseStep
+                        ? nurseSim.nurseMedications
+                        : patient.medications;
 
-                          const match = text.match(
-                            /^(.*?\d+(?:\.\d+)?\s*(?:mcg|mg|g|mL|units?))\s+(.*)$/i
-                          );
+                      if (
+                        Array.isArray(overviewMedications) &&
+                        overviewMedications.length > 0
+                      ) {
+                        return (
+                          <div className="overview-record-list">
+                            {overviewMedications.map((medication, index) => {
+                              const text =
+                                typeof medication === "string"
+                                  ? medication
+                                  : medication?.name ||
+                                  medication?.drug_name ||
+                                  JSON.stringify(medication);
 
-                          return (
-                            <div className="overview-record" key={index}>
-                              <strong>
-                                {match ? match[1] : text}
-                              </strong>
+                              const match = text.match(
+                                /^(.*?\d+(?:\.\d+)?\s*(?:mcg|mg|g|mL|units?))\s+(.*)$/i
+                              );
 
-                              {match && (
-                                <span className="overview-record-secondary">
-                                  {match[2]}
-                                </span>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <Value value={patient.medications} />
-                    )}
+                              return (
+                                <div className="overview-record" key={index}>
+                                  <strong>
+                                    {match ? match[1] : text}
+                                  </strong>
+
+                                  {match && (
+                                    <span className="overview-record-secondary">
+                                      {match[2]}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      }
+
+                      return <Value value={overviewMedications} />;
+                    })()}
                   </Card>
 
                   <Card title="Clinical Updates">
                     {Array.isArray(patient.clinical_updates) &&
-                    patient.clinical_updates.length > 0 ? (
+                      patient.clinical_updates.length > 0 ? (
                       <div className="overview-record-list">
                         {sortRecent(patient.clinical_updates, [
                           "created_at",
@@ -1577,15 +1702,15 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                             {(referral.referred_date ||
                               referral.created_at ||
                               referral.date) && (
-                              <span className="overview-record-secondary">
-                                Referred:{" "}
-                                {formatDate(
-                                  referral.referred_date ??
-                                  referral.created_at ??
-                                  referral.date
-                                )}
-                              </span>
-                            )}
+                                <span className="overview-record-secondary">
+                                  Referred:{" "}
+                                  {formatDate(
+                                    referral.referred_date ??
+                                    referral.created_at ??
+                                    referral.date
+                                  )}
+                                </span>
+                              )}
                           </div>
                         ))}
                       </div>
@@ -1658,7 +1783,7 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                     title="Allergies"
                     action={
                       nurseSim.isSimulation &&
-                      nurseSim.allergiesField.fromCase ? (
+                        nurseSim.allergiesField.fromCase ? (
                         <span className="status-badge">from case file</span>
                       ) : null
                     }
@@ -1676,8 +1801,8 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                                 typeof allergy === "string"
                                   ? allergy
                                   : allergy?.name ||
-                                    allergy?.substance ||
-                                    JSON.stringify(allergy);
+                                  allergy?.substance ||
+                                  JSON.stringify(allergy);
 
                               const match = text.match(
                                 /^(.*?)\s*[–—-]\s*(.*?)\s*\((.*?)\)$/
@@ -1777,7 +1902,7 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
 
                   <Card title="Care Team">
                     {Array.isArray(overviewCareTeam) &&
-                    overviewCareTeam.length > 0 ? (
+                      overviewCareTeam.length > 0 ? (
                       <div className="overview-record-list">
                         {overviewCareTeam.map((provider, index) => (
                           <div
@@ -1857,7 +1982,7 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
               </div>
             </>
           )}
-          
+
           {tab === "Instructions" && (
             <>
               <Card title="Instructions" fullWidth>
@@ -1915,16 +2040,20 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
               )}
             </>
           )}
-
           {tab === "Medications" && (
             <StudentMedicationsPage
               patient={patient}
-              medications={patient.medications}
+              medications={
+                nurseSim.isNurseStep
+                  ? nurseSim.nurseMedications
+                  : patient.medications
+              }
               assignmentId={patient.assignment_id}
-              isSimulation={nurseSim.isSimulation}
+              isSimulation={nurseSim.isNurseStep}
               canEdit={nurseSim.canEditNurse}
               savedReconciliation={nurseSim.medReconField.value}
               onSaveReconciliation={nurseSim.saveNurseSection}
+              onSaveMedications={nurseSim.saveNurseMedications}
             />
           )}
 
@@ -2017,6 +2146,11 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                   </div>
                 </form>
               )}
+              {vitalStatus && (
+                <p role="status" style={{ color: "#2e7665", marginBottom: 12 }}>
+                  {vitalStatus}
+                </p>
+              )}
 
               {(!nurseSim.isSimulation || nurseSim.canEditNurse) && (
                 <VitalEntryForm
@@ -2076,10 +2210,9 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                       gap: 12,
                       padding: "18px 22px",
                       marginBottom: 12,
-                      borderLeft: `4px solid ${
-                      grading.noteStatus === "Returned" ? "#f59e0b" : MINT
-                    }`,
-                  }}
+                      borderLeft: `4px solid ${grading.noteStatus === "Returned" ? "#f59e0b" : MINT
+                        }`,
+                    }}
                   >
                     <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
                       <span
@@ -2128,192 +2261,192 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
               )}
 
               {activeNoteId && (
-              <Card
-                title="Submission Attachments (Vitals & Lab Orders)"
-                fullWidth
-                action={
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      disabled={isNoteLocked || savingAttachments}
-                      onClick={() => {
-                        setPickerError("");
-                        setAttachmentStatus("");
-                        setIsVitalPickerOpen(true);
-                      }}
-                    >
-                      {attachedVital
-                        ? "Change Vital Entry"
-                        : "Select Vital Entry (Optional)"}
-                    </button>
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      disabled={isNoteLocked || savingAttachments}
-                      onClick={() => {
-                        setPickerError("");
-                        setAttachmentStatus("");
-                        setIsLabOrderPickerOpen(true);
-                      }}
-                    >
-                      Select Lab Orders (Optional)
-                    </button>
-                  </div>
-                }
-              >
-
-                {!activeNoteId && (
-                  <p className="case-help-text" style={{ marginTop: 0 }}>
-                    Create or select a note above to save vitals or lab orders to that note.
-                  </p>
-                )}
-
-                {isNoteLocked && (
-                  <p className="case-help-text" style={{ marginTop: 0 }}>
-                    This note is {activeNote?.status}. Attachments are locked unless returned for revision.
-                  </p>
-                )}
-
-                {pickerError && (
-                  <p role="alert" style={{ color: "#d9534f", fontSize: 13, marginTop: 0 }}>
-                    {pickerError}
-                  </p>
-                )}
-
-                {attachmentStatus && (
-                  <p role="status" style={{ color: "#2e7665", fontSize: 13, marginTop: 0 }}>
-                    {attachmentStatus}
-                  </p>
-                )}
-
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
-                    gap: 16,
-                  }}
+                <Card
+                  title="Submission Attachments (Vitals & Lab Orders)"
+                  fullWidth
+                  action={
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={isNoteLocked || savingAttachments}
+                        onClick={() => {
+                          setPickerError("");
+                          setAttachmentStatus("");
+                          setIsVitalPickerOpen(true);
+                        }}
+                      >
+                        {attachedVital
+                          ? "Change Vital Entry"
+                          : "Select Vital Entry (Optional)"}
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={isNoteLocked || savingAttachments}
+                        onClick={() => {
+                          setPickerError("");
+                          setAttachmentStatus("");
+                          setIsLabOrderPickerOpen(true);
+                        }}
+                      >
+                        Select Lab Orders (Optional)
+                      </button>
+                    </div>
+                  }
                 >
-                  <div
-                    style={{
-                      border: "1px solid #e5e9f0",
-                      borderRadius: 10,
-                      padding: 14,
-                      background: "#f9fbff",
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        marginBottom: 8,
-                      }}
-                    >
-                      <strong style={{ fontSize: 13 }}>Attached Vital Entry (Max 1)</strong>
-                      {attachedVital && (
-                        <button
-                          type="button"
-                          className="text-button text-button--danger"
-                          disabled={isNoteLocked || savingAttachments || !activeNoteId}
-                          onClick={() => persistAttachments(null, attachedLabOrderIds)}
-                        >
-                          Remove
-                        </button>
-                      )}
-                    </div>
-                    {attachedVital ? (
-                      <p className="case-help-text" style={{ margin: 0 }}>
-                        {formatDate(attachedVital.recorded_at ?? attachedVital.created_at)} —{" "}
-                        {attachedVital.systolic && attachedVital.diastolic
-                          ? `BP ${attachedVital.systolic}/${attachedVital.diastolic} mmHg`
-                          : "BP N/A"}
-                        {attachedVital.heart_rate ? `, HR ${attachedVital.heart_rate} bpm` : ""}
-                        {attachedVital.spo2 ? `, SpO2 ${attachedVital.spo2}%` : ""}
-                      </p>
-                    ) : (
-                      <p className="case-help-text" style={{ margin: 0 }}>
-                        No vital entry selected.
-                      </p>
-                    )}
-                  </div>
+
+                  {!activeNoteId && (
+                    <p className="case-help-text" style={{ marginTop: 0 }}>
+                      Create or select a note above to save vitals or lab orders to that note.
+                    </p>
+                  )}
+
+                  {isNoteLocked && (
+                    <p className="case-help-text" style={{ marginTop: 0 }}>
+                      This note is {activeNote?.status}. Attachments are locked unless returned for revision.
+                    </p>
+                  )}
+
+                  {pickerError && (
+                    <p role="alert" style={{ color: "#d9534f", fontSize: 13, marginTop: 0 }}>
+                      {pickerError}
+                    </p>
+                  )}
+
+                  {attachmentStatus && (
+                    <p role="status" style={{ color: "#2e7665", fontSize: 13, marginTop: 0 }}>
+                      {attachmentStatus}
+                    </p>
+                  )}
 
                   <div
                     style={{
-                      border: "1px solid #e5e9f0",
-                      borderRadius: 10,
-                      padding: 14,
-                      background: "#f9fbff",
+                      display: "grid",
+                      gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+                      gap: 16,
                     }}
                   >
                     <div
                       style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        marginBottom: 8,
+                        border: "1px solid #e5e9f0",
+                        borderRadius: 10,
+                        padding: 14,
+                        background: "#f9fbff",
                       }}
                     >
-                      <strong style={{ fontSize: 13 }}>
-                        Attached Lab Orders ({attachedLabOrders.length})
-                      </strong>
-                      {attachedLabOrders.length > 0 && (
-                        <button
-                          type="button"
-                          className="text-button text-button--danger"
-                          disabled={isNoteLocked || savingAttachments || !activeNoteId}
-                          onClick={() => persistAttachments(attachedVitalId, [])}
-                        >
-                          Clear all
-                        </button>
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          marginBottom: 8,
+                        }}
+                      >
+                        <strong style={{ fontSize: 13 }}>Attached Vital Entry (Max 1)</strong>
+                        {attachedVital && (
+                          <button
+                            type="button"
+                            className="text-button text-button--danger"
+                            disabled={isNoteLocked || savingAttachments || !activeNoteId}
+                            onClick={() => persistAttachments(null, attachedLabOrderIds)}
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                      {attachedVital ? (
+                        <p className="case-help-text" style={{ margin: 0 }}>
+                          {formatDate(attachedVital.recorded_at ?? attachedVital.created_at)} —{" "}
+                          {attachedVital.systolic && attachedVital.diastolic
+                            ? `BP ${attachedVital.systolic}/${attachedVital.diastolic} mmHg`
+                            : "BP N/A"}
+                          {attachedVital.heart_rate ? `, HR ${attachedVital.heart_rate} bpm` : ""}
+                          {attachedVital.spo2 ? `, SpO2 ${attachedVital.spo2}%` : ""}
+                        </p>
+                      ) : (
+                        <p className="case-help-text" style={{ margin: 0 }}>
+                          No vital entry selected.
+                        </p>
                       )}
                     </div>
-                    {attachedLabOrders.length > 0 ? (
-                      <ul style={{ margin: 0, paddingLeft: 18 }}>
-                        {attachedLabOrders.map((order) => (
-                          <li
-                            key={order.id}
-                            style={{
-                              display: "flex",
-                              justifyContent: "space-between",
-                              alignItems: "center",
-                              gap: 8,
-                              marginBottom: 6,
-                              fontSize: 13,
-                            }}
+
+                    <div
+                      style={{
+                        border: "1px solid #e5e9f0",
+                        borderRadius: 10,
+                        padding: 14,
+                        background: "#f9fbff",
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          marginBottom: 8,
+                        }}
+                      >
+                        <strong style={{ fontSize: 13 }}>
+                          Attached Lab Orders ({attachedLabOrders.length})
+                        </strong>
+                        {attachedLabOrders.length > 0 && (
+                          <button
+                            type="button"
+                            className="text-button text-button--danger"
+                            disabled={isNoteLocked || savingAttachments || !activeNoteId}
+                            onClick={() => persistAttachments(attachedVitalId, [])}
                           >
-                            <span>
-                              <strong>{order.test_name}</strong>{" "}
-                              <span className="case-help-text">
-                                ({order.category || "General"} · {order.priority || "Routine"})
-                              </span>
-                            </span>
-                            <button
-                              type="button"
-                              className="text-button text-button--danger"
-                              disabled={isNoteLocked || savingAttachments || !activeNoteId}
-                              onClick={() =>
-                                persistAttachments(
-                                  attachedVitalId,
-                                  attachedLabOrderIds.filter(
-                                    (id) => String(id) !== String(order.id),
-                                  ),
-                                )
-                              }
+                            Clear all
+                          </button>
+                        )}
+                      </div>
+                      {attachedLabOrders.length > 0 ? (
+                        <ul style={{ margin: 0, paddingLeft: 18 }}>
+                          {attachedLabOrders.map((order) => (
+                            <li
+                              key={order.id}
+                              style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                gap: 8,
+                                marginBottom: 6,
+                                fontSize: 13,
+                              }}
                             >
-                              Remove
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className="case-help-text" style={{ margin: 0 }}>
-                        No lab orders selected.
-                      </p>
-                    )}
+                              <span>
+                                <strong>{order.test_name}</strong>{" "}
+                                <span className="case-help-text">
+                                  ({order.category || "General"} · {order.priority || "Routine"})
+                                </span>
+                              </span>
+                              <button
+                                type="button"
+                                className="text-button text-button--danger"
+                                disabled={isNoteLocked || savingAttachments || !activeNoteId}
+                                onClick={() =>
+                                  persistAttachments(
+                                    attachedVitalId,
+                                    attachedLabOrderIds.filter(
+                                      (id) => String(id) !== String(order.id),
+                                    ),
+                                  )
+                                }
+                              >
+                                Remove
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="case-help-text" style={{ margin: 0 }}>
+                          No lab orders selected.
+                        </p>
+                      )}
+                    </div>
                   </div>
-                </div>
-              </Card>
+                </Card>
               )}
 
               {isVitalPickerOpen && (
@@ -2607,11 +2740,10 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
 
                           <td>
                             <span
-                              className={`appointment-status ${
-                                String(appointment.status ?? "")
+                              className={`appointment-status ${String(appointment.status ?? "")
                                   .toLowerCase()
                                   .replaceAll(" ", "-")
-                              }`}
+                                }`}
                             >
                               {appointment.status || "Unknown"}
                             </span>
