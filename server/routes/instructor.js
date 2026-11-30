@@ -1298,6 +1298,7 @@ instructorRouter.post("/classrooms/:classroomId/assignments", async (request, re
     const { data: createdCase, error: caseError } = await learning
       .from("cases")
       .insert({
+        patient_record_id: input.patientRecordId || null,
         title,
         patient_name: patientName,
         patient_age: patientAge,
@@ -1494,6 +1495,7 @@ instructorRouter.post("/classrooms/:classroomId/assignments", async (request, re
       const { data: createdCase, error: caseError } = await learning
         .from("cases")
         .insert({
+          patient_record_id: input.patientRecordId || null,
           title,
           patient_name: patientName,
           patient_age: patientAge,
