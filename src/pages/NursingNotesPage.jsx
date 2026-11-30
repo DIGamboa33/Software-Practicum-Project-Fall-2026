@@ -1,18 +1,15 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { createPortal } from "react-dom";
 import {
   fetchStudentCases,
   fetchStudentNursingNotes,
   saveStudentNote,
   updateStudentNote,
   submitStudentPharmacyNote,
+  fetchStudentClassroomInstructors,
   deleteStudentPharmacyNote,
 } from "../lib/api";
-
-const INSTRUCTORS = [
-  { id: "demo-rivera", name: "Dr. Rivera" },
-  { id: "demo-john-doe", name: "John Doe" },
-];
 
 const TEMPLATES = {
   nursing_soap: {
@@ -304,8 +301,48 @@ export default function NursingNotesPage({
   const [message, setMessage] = useState("");
 
   const [showInstructorPicker, setShowInstructorPicker] = useState(false);
-  const [selectedInstructorId, setSelectedInstructorId] = useState("");
+  const [instructors, setInstructors] = useState([]);
+  const [instructorsLoading, setInstructorsLoading] = useState(false);
+  const [instructorsError, setInstructorsError] = useState("");
+    useEffect(() => {
+    if (!showInstructorPicker || !patient?.assignment_id) return;
 
+    let active = true;
+
+    async function loadInstructors() {
+      setInstructorsLoading(true);
+      setInstructorsError("");
+      setInstructors([]);
+
+      try {
+        const result = await fetchStudentClassroomInstructors(
+          patient.assignment_id
+        );
+
+        if (active) {
+          setInstructors(
+            Array.isArray(result)
+              ? result
+              : result?.instructors ?? []
+          );
+        }
+      } catch (err) {
+        if (active) {
+          setInstructorsError(
+            err.message || "Unable to load classroom instructors."
+          );
+        }
+      } finally {
+        if (active) setInstructorsLoading(false);
+      }
+    }
+
+    loadInstructors();
+
+    return () => {
+      active = false;
+    };
+  }, [showInstructorPicker, patient?.assignment_id]);
   const saved = notes.find((note) => note.id === draft?.id);
   const readOnly = locked(draft);
   const template = TEMPLATES[draft?.type] || TEMPLATES.nursing_soap;
@@ -497,12 +534,12 @@ export default function NursingNotesPage({
 
     if (saving || submitting) return;
 
-    const instructor = INSTRUCTORS.find(
-      (item) => item.id === selectedInstructorId
-    );
-
-    if (!instructor) {
-      setError("Select an instructor before submitting.");
+    if (
+      instructorsLoading ||
+      instructorsError ||
+      !instructors.length
+    ) {
+      setError("No eligible classroom instructors available.");
       return;
     }
 
@@ -513,12 +550,8 @@ export default function NursingNotesPage({
     try {
       const result = await submitStudentPharmacyNote(draft.id);
 
-      // Display the hard-coded selection locally.
-      const updated = {
-        ...mapDatabaseNote(result.note),
-        instructorId: instructor.id,
-        instructorName: instructor.name,
-      };
+      // Display the selection.
+      const updated = mapDatabaseNote(result.note);
 
       setNotes((current) =>
         current.map((note) =>
@@ -912,7 +945,6 @@ export default function NursingNotesPage({
                       "Title",
                       "Note Type",
                       "Updated",
-                      "Instructor",
                     ].map((heading) => (
                       <th key={heading}>{heading}</th>
                     ))}
@@ -1313,11 +1345,13 @@ export default function NursingNotesPage({
                           draft.dirty ||
                           Boolean(editor)
                         }
-                        onClick={() => {
-                          setSelectedInstructorId("");
-                          setError("");
-                          setShowInstructorPicker(true);
-                        }}
+                      onClick={() => {
+                        setError("");
+                        setInstructors([]);
+                        setInstructorsError("");
+                        setInstructorsLoading(true);
+                        setShowInstructorPicker(true);
+                      }}
                       >
                         {submitting
                           ? "Submitting..."
@@ -1331,73 +1365,118 @@ export default function NursingNotesPage({
         </section>
       )}
 
-      {showInstructorPicker && (
-        <div style={modal}>
-          <section
-            className="panel data-panel"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="instructor-picker-title"
+      {showInstructorPicker && createPortal(
+      <div
+        style={{
+          position: "fixed",
+          inset: 0,
+          zIndex: 9999,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          background: "rgba(0, 0, 0, 0.6)",
+          padding: "20px",
+          boxSizing: "border-box",
+          overflow: "hidden",
+        }}
+      >
+        <section
+          className="panel data-panel"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="instructor-picker-title"
+          style={{
+            position: "relative",
+            inset: "auto",
+            transform: "none",
+            margin: 0,
+            width: "100%",
+            maxWidth: "560px",
+            maxHeight: "calc(100dvh - 40px)",
+            overflowY: "auto",
+            boxSizing: "border-box",
+            background: "#ffffff",
+            borderRadius: "16px",
+            padding: "28px",
+            flexShrink: 0,
+          }}
+        >
+          <h2 id="instructor-picker-title">
+            Submit for Instructor Review
+          </h2>
+
+          <p>
+            Your note will be available to your classroom instructors
+            for review and grading.
+          </p>
+
+          <div
             style={{
-              width: "100%",
-              maxWidth: 450,
-              boxSizing: "border-box",
-              padding: "1.5rem",
+              padding: "12px",
+              border: "1px solid #e2e8f0",
+              borderRadius: "8px",
+              marginBottom: "16px",
             }}
           >
-            <h2 id="instructor-picker-title">
-              Submit to instructor
-            </h2>
+            <strong>Classroom Instructors</strong>
 
-            <p>
-              Choose an instructor. After submission, your note
-              will be read-only until returned for revision.
-            </p>
+            {instructorsLoading ? (
+              <p>Loading instructors...</p>
+            ) : instructorsError ? (
+              <p role="alert" style={{ color: "#dc2626" }}>
+                {instructorsError}
+              </p>
+            ) : instructors.length === 0 ? (
+              <p>No eligible classroom instructors found.</p>
+            ) : (
+              <ul style={{ paddingLeft: "20px", marginBottom: 0 }}>
+                {instructors.map((instructor) => (
+                  <li key={instructor.id}>
+                    {instructor.name}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
 
-            <Field
-              label="Instructor"
-              value={selectedInstructorId}
+          <p>
+            After submission, your note will be read-only
+            until returned for revision.
+          </p>
+
+          {error && <p role="alert">{error}</p>}
+
+          <div style={row}>
+            <button
+              type="button"
+              className="secondary-button"
               disabled={submitting}
-              options={[
-                { value: "", label: "Select an instructor" },
-                ...INSTRUCTORS.map((instructor) => ({
-                  value: instructor.id,
-                  label: instructor.name,
-                })),
-              ]}
-              change={(value) => {
-                setSelectedInstructorId(value);
+              onClick={() => {
+                setShowInstructorPicker(false);
                 setError("");
               }}
-            />
+            >
+              Cancel
+            </button>
 
-            {error && <p role="alert">{error}</p>}
-
-            <div style={row}>
-              <button
-                type="button"
-                className="secondary-button"
-                disabled={submitting}
-                onClick={() => {
-                  setShowInstructorPicker(false);
-                  setError("");
-                }}
-              >
-                Cancel
-              </button>
-
-              <button
-                type="button"
-                className="primary-button"
-                disabled={!selectedInstructorId || submitting}
-                onClick={() => submitNote()}
-              >
-                {submitting ? "Submitting..." : "Submit"}
-              </button>
-            </div>
-          </section>
-        </div>
-      )}
+            <button
+              type="button"
+              className="primary-button"
+              disabled={
+                submitting ||
+                instructorsLoading ||
+                Boolean(instructorsError) ||
+                !instructors.length
+              }
+              onClick={() => submitNote()}
+            >
+              {submitting ? "Submitting..." : "Submit"}
+            </button>
+          </div>
+        </section>
+      </div>,
+      document.body
+    )}
 
       {showPatient && (
         <div

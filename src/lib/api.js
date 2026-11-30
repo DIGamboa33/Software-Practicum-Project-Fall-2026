@@ -451,6 +451,38 @@ export async function updateStudentNote(noteId, updates) {
   return payload;
 }
 
+export async function fetchStudentClassroomInstructors(assignmentId) {
+  const accessToken = sessionStorage.getItem("careflow-access-token");
+
+  if (!accessToken) {
+    throw new Error("No active session. Please sign in again.");
+  }
+
+  if (!assignmentId) {
+    throw new Error("Assignment ID is required.");
+  }
+
+  const response = await fetch(
+    `/api/student/assignments/${encodeURIComponent(assignmentId)}/instructors`,
+    {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    }
+  );
+
+  const payload = await response.json();
+
+  if (!response.ok) {
+    throw new Error(
+      payload.message || "Unable to load classroom instructors."
+    );
+  }
+
+  return payload.instructors ?? [];
+}
+
 export async function submitStudentPharmacyNote(noteId) {
   const accessToken = sessionStorage.getItem("careflow-access-token");
 
@@ -615,6 +647,43 @@ export async function fetchStudentNursingNotes(assignmentId) {
 
   if (!Array.isArray(payload)) {
     throw new Error("Unexpected Nursing notes response.");
+  }
+
+  return payload;
+}
+
+export async function fetchStudentPsychologyNotes(assignmentId) {
+  const accessToken = sessionStorage.getItem(
+    "careflow-access-token"
+  );
+
+  if (!accessToken) {
+    throw new Error("No active session. Please sign in again.");
+  }
+
+  if (!assignmentId) {
+    throw new Error("Assignment ID is required.");
+  }
+
+  const response = await fetch(
+    `/api/student/notes/${encodeURIComponent(assignmentId)}?scope=psychology`,
+    {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    }
+  );
+
+  const payload = await response.json();
+
+  if (!response.ok) {
+    throw new Error(
+      payload.message || "Unable to load Psychology notes."
+    );
+  }
+
+  if (!Array.isArray(payload)) {
+    throw new Error("Unexpected Psychology notes response.");
   }
 
   return payload;

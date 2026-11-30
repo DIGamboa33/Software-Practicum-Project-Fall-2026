@@ -1,18 +1,16 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { createPortal } from "react-dom";
 import {
   fetchStudentCases,
   fetchStudentPharmacyNotes,
   saveStudentNote,
   updateStudentNote,
   submitStudentPharmacyNote,
+  fetchStudentClassroomInstructors,
   deleteStudentPharmacyNote,
 } from "../lib/api";
 
-const INSTRUCTORS = [
-  { id: "demo-rivera", name: "Dr. Rivera" },
-  { id: "demo-john-doe", name: "John Doe" },
-];
 
 const ICD10_CODES = [
   { code: "I10", description: "Essential (primary) hypertension" },
@@ -360,7 +358,6 @@ export default function PharmacyNotesPage({
   selectedCaseId,
   embedded = false,
   simulationReadOnly = false,
-  nursingHandoff = null,
   onSelectNote,
   onSubmissionStatusChange,
 }) {
@@ -383,7 +380,41 @@ export default function PharmacyNotesPage({
   const [message, setMessage] = useState("");
 
   const [showInstructorPicker, setShowInstructorPicker] = useState(false);
-  const [selectedInstructorId, setSelectedInstructorId] = useState("");
+    const [instructors, setInstructors] = useState([]);
+    const [instructorsLoading, setInstructorsLoading] = useState(false);
+    const [instructorsError, setInstructorsError] = useState("");
+
+    useEffect(() => {
+    if (!showInstructorPicker || !patient?.assignment_id) return;
+
+    let active = true;
+
+    async function loadInstructors() {
+      setInstructorsLoading(true);
+      setInstructorsError("");
+      setInstructors([]);
+
+      try {
+        const result = await fetchStudentClassroomInstructors(
+          patient.assignment_id
+        );
+
+        if (active) setInstructors(result);
+      } catch (err) {
+        if (active) {
+          setInstructorsError(err.message);
+        }
+      } finally {
+        if (active) setInstructorsLoading(false);
+      }
+    }
+
+    loadInstructors();
+
+    return () => {
+      active = false;
+    };
+  }, [showInstructorPicker, patient?.assignment_id]);
 
   const saved = notes.find((note) => note.id === draft?.id);
   const readOnly = simulationReadOnly || locked(draft);
@@ -605,12 +636,8 @@ export default function PharmacyNotesPage({
 
     if (saving || submitting) return;
 
-    const instructor = INSTRUCTORS.find(
-      (item) => item.id === selectedInstructorId
-    );
-
-    if (!instructor) {
-      setError("Select an instructor before submitting.");
+    if (instructorsLoading || instructorsError || !instructors.length) {
+      setError("No eligible classroom instructors available.");
       return;
     }
 
@@ -621,12 +648,8 @@ export default function PharmacyNotesPage({
     try {
       const result = await submitStudentPharmacyNote(draft.id);
 
-      // Display the hard-coded selection locally.
-      const updated = {
-        ...mapDatabaseNote(result.note),
-        instructorId: instructor.id,
-        instructorName: instructor.name,
-      };
+      // Display the selection
+      const updated = mapDatabaseNote(result.note);
 
       setNotes((current) =>
         current.map((note) =>
@@ -1009,49 +1032,6 @@ export default function PharmacyNotesPage({
 
       {error && <p role="alert">{error}</p>}
 
-      {nursingHandoff && (
-        <section className="panel data-panel" style={{ padding: 18, marginBottom: 20 }}>
-          <div className="case-section-heading">
-            <h2>Nursing Handoff</h2>
-          </div>
-
-          <p style={{ color: "#64748b", fontSize: 13 }}>
-            Patient information recorded by Nursing during this simulation.
-            This information is read-only for Pharmacy.
-          </p>
-
-          <div style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-            gap: 16
-          }}>
-            {[
-              ["Chief Complaint", nursingHandoff.chief_complaint],
-              ["Symptoms", nursingHandoff.symptoms],
-              ["Allergies", nursingHandoff.allergies],
-              ["Medical History", nursingHandoff.medical_history],
-            ].map(([label, value]) => (
-              <div key={label}>
-                <strong style={{ fontSize: 13 }}>{label}</strong>
-                <p style={{ fontSize: 14, marginTop: 5, color: "#475569" }}>
-                  {value == null || value === ""
-                    ? "Not recorded"
-                    : Array.isArray(value)
-                      ? value.map(item =>
-                          typeof item === "object"
-                            ? item.name || item.medication_name || JSON.stringify(item)
-                            : item
-                        ).join(", ")
-                      : typeof value === "object"
-                        ? JSON.stringify(value)
-                        : value}
-                </p>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
       {!draft ? (
         <section className="panel data-panel">
           <div className="case-section-heading">
@@ -1080,7 +1060,6 @@ export default function PharmacyNotesPage({
                       "Title",
                       "Note Type",
                       "Updated",
-                      "Instructor",
                     ].map((heading) => (
                       <th key={heading}>{heading}</th>
                     ))}
@@ -1131,7 +1110,6 @@ export default function PharmacyNotesPage({
                       </td>
 
                       <td>{formatDate(note.updatedAt)}</td>
-                      <td>{note.instructorName || "—"}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1223,8 +1201,6 @@ export default function PharmacyNotesPage({
           <p>
             <strong>Status:</strong>{" "}
             {draft.status || "Draft"}
-            {draft.instructorName &&
-              ` · Instructor: ${draft.instructorName}`}
             {draft.submittedAt &&
               ` · Submitted: ${formatDate(draft.submittedAt)}`}
           </p>
@@ -1557,7 +1533,6 @@ export default function PharmacyNotesPage({
                           Boolean(editor)
                         }
                         onClick={() => {
-                          setSelectedInstructorId("");
                           setError("");
                           setShowInstructorPicker(true);
                         }}
@@ -1574,45 +1549,84 @@ export default function PharmacyNotesPage({
         </section>
       )}
 
-      {showInstructorPicker && (
-        <div style={modal}>
+      {showInstructorPicker && createPortal(
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 9999,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            background: "rgba(0, 0, 0, 0.6)",
+            padding: "20px",
+            boxSizing: "border-box",
+            overflow: "hidden",
+          }}
+        >
           <section
             className="panel data-panel"
             role="dialog"
             aria-modal="true"
             aria-labelledby="instructor-picker-title"
             style={{
+              position: "relative",
+              inset: "auto",
+              transform: "none",
+              margin: 0,
               width: "100%",
-              maxWidth: 450,
+              maxWidth: "560px",
+              maxHeight: "calc(100dvh - 40px)",
+              overflowY: "auto",
               boxSizing: "border-box",
-              padding: "1.5rem",
+              background: "#ffffff",
+              borderRadius: "16px",
+              padding: "28px",
+              flexShrink: 0,
             }}
           >
             <h2 id="instructor-picker-title">
-              Submit to instructor
+              Submit for Instructor Review
             </h2>
 
             <p>
-              Choose an instructor. After submission, your note
-              will be read-only until returned for revision.
+              Your note will be available to your classroom instructors
+              for review and grading.
             </p>
 
-            <Field
-              label="Instructor"
-              value={selectedInstructorId}
-              disabled={submitting}
-              options={[
-                { value: "", label: "Select an instructor" },
-                ...INSTRUCTORS.map((instructor) => ({
-                  value: instructor.id,
-                  label: instructor.name,
-                })),
-              ]}
-              change={(value) => {
-                setSelectedInstructorId(value);
-                setError("");
+            <div
+              style={{
+                padding: "12px",
+                border: "1px solid #e2e8f0",
+                borderRadius: "8px",
+                marginBottom: "16px",
               }}
-            />
+            >
+              <strong>Classroom Instructors</strong>
+
+              {instructorsLoading ? (
+                <p>Loading instructors...</p>
+              ) : instructorsError ? (
+                <p role="alert" style={{ color: "#dc2626" }}>
+                  {instructorsError}
+                </p>
+              ) : instructors.length === 0 ? (
+                <p>No eligible classroom instructors found.</p>
+              ) : (
+                <ul style={{ paddingLeft: "20px", marginBottom: 0 }}>
+                  {instructors.map((instructor) => (
+                    <li key={instructor.id}>
+                      {instructor.name}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <p>
+              After submission, your note will be read-only
+              until returned for revision.
+            </p>
 
             {error && <p role="alert">{error}</p>}
 
@@ -1632,14 +1646,20 @@ export default function PharmacyNotesPage({
               <button
                 type="button"
                 className="primary-button"
-                disabled={!selectedInstructorId || submitting}
+                disabled={
+                  submitting ||
+                  instructorsLoading ||
+                  Boolean(instructorsError) ||
+                  !instructors.length
+                }
                 onClick={() => submitNote()}
               >
                 {submitting ? "Submitting..." : "Submit"}
               </button>
             </div>
           </section>
-        </div>
+        </div>,
+        document.body
       )}
 
       {showPatient && (
