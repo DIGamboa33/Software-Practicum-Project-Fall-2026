@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import PharmacyNotesPage from "./PharmacyNotesPage";
 import NursingNotesPage from "./NursingNotesPage";
+import PsychologyNotesPage from "./PsychologyNotesPage";
 import VitalEntryForm from "../components/VitalEntryForm";
 import VitalsDetailModal from "../components/VitalsDetailModal";
 import StudentLabOrderForm from "../components/StudentLabOrderForm";
@@ -16,6 +17,7 @@ import {
   fetchStudentCases,
   fetchStudentPharmacyNotes,
   fetchStudentNursingNotes,
+  fetchStudentPsychologyNotes,
   updateStudentCaseStatus,
 } from "../lib/api";
 import StudentMedicationsPage from "./StudentMedicationsPage";
@@ -486,7 +488,9 @@ export default function StudentCaseDetailPage({
         const result =
           user?.subrole === "Nursing"
             ? await fetchStudentNursingNotes(assignmentId)
-            : await fetchStudentPharmacyNotes(assignmentId);
+            : user?.subrole === "Psychology"
+              ? await fetchStudentPsychologyNotes(assignmentId)
+              : await fetchStudentPharmacyNotes(assignmentId);
 
         const notes = Array.isArray(result)
           ? result
@@ -2108,6 +2112,13 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
 
               {user?.subrole === "Nursing" ? (
                 <NursingNotesPage
+                  selectedCaseId={patient.id}
+                  user={user}
+                  onNavigate={onNavigate}
+                  embedded
+                />
+              ) : user?.subrole === "Psychology" ? (
+                <PsychologyNotesPage
                   selectedCaseId={patient.id}
                   user={user}
                   onNavigate={onNavigate}
