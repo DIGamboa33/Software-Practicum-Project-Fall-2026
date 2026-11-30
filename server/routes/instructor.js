@@ -1308,6 +1308,7 @@ instructorRouter.post("/classrooms/:classroomId/assignments", async (request, re
         medications: cleanList(input.medications),
         allergies: cleanList(input.allergies),
         results: cleanText(input.results, 1000) || null,
+        instructions: cleanText(input.instructions, 4000) || null,
         starting_encounter_status: "Scheduled",
         created_by: profile.id,
       })
@@ -1409,11 +1410,15 @@ instructorRouter.post("/classrooms/:classroomId/assignments", async (request, re
       }
 
       // One student per simulation step
-      const stepInputs = Array.isArray(body.steps) ? body.steps : [];
-      const plan = SIMULATION_STEPS.map((def) => ({
-        def,
-        studentId: stepInputs.find((s) => s?.stepKey === def.key)?.studentId,
-      }));
+            const stepInputs = Array.isArray(body.steps) ? body.steps : [];
+      const plan = SIMULATION_STEPS.map((def) => {
+        const stepInput = stepInputs.find((s) => s?.stepKey === def.key);
+        return {
+          def,
+          studentId: stepInput?.studentId,
+          instructions: cleanText(stepInput?.instructions, 2000) || null,
+        };
+      });
       if (plan.some((p) => !p.studentId)) {
         return response.status(400).json({ message: "Pick a student for every step." });
       }
@@ -1504,6 +1509,7 @@ instructorRouter.post("/classrooms/:classroomId/assignments", async (request, re
           medications: cleanList(input.medications),
           allergies: cleanList(input.allergies),
           results: cleanText(input.results, 1000) || null,
+          instructions: cleanText(input.instructions, 4000) || null,
           starting_encounter_status: "Scheduled",
           created_by: profile.id,
         })
@@ -1570,6 +1576,7 @@ instructorRouter.post("/classrooms/:classroomId/assignments", async (request, re
               step_order: p.def.order,
               subrole_id: subroleById.get(p.studentId),
               student_id: p.studentId,
+              instructions: p.instructions,
             })),
           )
           .select("id, student_id, step_order")
