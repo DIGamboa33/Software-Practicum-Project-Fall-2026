@@ -16,6 +16,7 @@ import InstructorClassesPage from "../pages/InstructorClassesPage";
 import InstructorOverviewPage from "../pages/InstructorOverviewPage";
 import InstructorReviewPage from "../pages/InstructorReviewPage";
 import InstructorPatientsPage from "../pages/InstructorPatientsPage";
+import InstructorPatientDetailPage from "../pages/InstructorPatientDetailPage";
 import LoginPage from "../pages/LoginPage";
 import RegisterPage from "../pages/RegisterPage";
 import PasswordSetupPage from "../pages/PasswordSetupPage";
@@ -97,6 +98,11 @@ const routesByRole = {
         path: "/instructor/patients",
         Component: InstructorPatientsPage,
       },
+      patientDetail: {
+        path: "/instructor/patient",
+        Component: InstructorPatientDetailPage,
+        navPage: "patients",
+      },
       closeout: placeholder(
         "/instructor/closeout",
         "Closeout",
@@ -110,9 +116,9 @@ const routesByRole = {
     navigation: patientNavigation,
     pages: {
       overview: { path: "/patient", Component: PatientOverviewPage },
-      careTeam: { path: "/patient/care-team", Component: PatientCareTeamPage},
-      appointments: {path: "/patient/appointments", Component: PatientAppointmentsPage},
-      insights: { path: "/patient/health-insights", Component: PatientHealthInsightsPage},
+      careTeam: { path: "/patient/care-team", Component: PatientCareTeamPage },
+      appointments: { path: "/patient/appointments", Component: PatientAppointmentsPage },
+      insights: { path: "/patient/health-insights", Component: PatientHealthInsightsPage },
       settings: { path: "/patient/settings", Component: SettingsPage },
     },
   },
@@ -151,8 +157,8 @@ const routesByRole = {
         mode: "training",
       },
       settings: { path: "/student/settings", Component: SettingsPage },
-      frontDesk :{ path: "/student/frontdesk", Component: FrontDeskDashboardPage},
-      billing :  {path: "/student/billing", Component: BillingDashboardPage},
+      frontDesk: { path: "/student/frontdesk", Component: FrontDeskDashboardPage },
+      billing: { path: "/student/billing", Component: BillingDashboardPage },
 
     },
   },
@@ -209,7 +215,7 @@ function DashboardRoute({ onLogout, user }) {
 
   return (
     <DashboardLayout
-      activePage={activePage}
+      activePage={page.navPage || activePage}
       navItems={routeConfig.navigation}
       onLogout={onLogout}
       onNavigate={navigateTo}
