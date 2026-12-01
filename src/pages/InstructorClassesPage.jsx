@@ -302,22 +302,50 @@ async function loadAssignedCases(id) {
     (enrollmentPage - 1) * enrollmentPerPage,
     enrollmentPage * enrollmentPerPage,
   );
+
   const assignmentRows = useMemo(
-    () => assignedCases.flatMap((caseItem) => caseItem.students.map((student) => ({
-      ...student,
-      caseTitle: caseItem.title,
-      dueAt: caseItem.dueAt,
-      noteType: caseItem.noteType,
-    }))),
+    () => assignedCases.flatMap((caseItem) => {
+      const base = {
+        caseTitle: caseItem.title,
+        dueAt: caseItem.dueAt,
+        noteType: caseItem.noteType,
+      };
+
+      // Simulations: one row per role/step, including steps that haven't opened yet.
+      if (caseItem.simulation) {
+        return caseItem.simulation.steps
+          .filter((step) => step.studentId)
+          .map((step) => {
+            const own = caseItem.students.find((s) => s.studentId === step.studentId);
+            return {
+              ...base,
+              studentId: step.studentId,
+              name: step.studentName,
+              isSimulation: true,
+              stepDone: step.status === "done",
+              noteStatus: own?.noteStatus || "Not started",
+              grade: own?.grade || null,
+            };
+          });
+      }
+
+      return caseItem.students.map((student) => ({ ...student, ...base }));
+    }),
     [assignedCases],
   );
+
+  const isSubmitted = (assignment) =>
+    assignment.isSimulation
+      ? assignment.stepDone
+      : ["Pending Review", "Approved", "Returned"].includes(assignment.noteStatus);
+
   const learnerGradeRows = useMemo(() => (classroomDetail?.students || []).map((learner) => {
     const learnerAssignments = assignmentRows.filter((assignment) => assignment.studentId === learner.id);
     const graded = learnerAssignments.filter((assignment) => assignment.grade);
     const earnedPoints = graded.reduce((total, assignment) => total + assignment.grade.earnedPoints, 0);
     const possiblePoints = graded.reduce((total, assignment) => total + assignment.grade.possiblePoints, 0);
     const percentage = possiblePoints ? Math.round((earnedPoints / possiblePoints) * 100) : null;
-    const submitted = learnerAssignments.filter((assignment) => ["Pending Review", "Approved", "Returned"].includes(assignment.noteStatus)).length;
+    const submitted = learnerAssignments.filter(isSubmitted).length;
     return { ...learner, assignments: learnerAssignments.length, graded: graded.length, submitted, percentage };
   }), [assignmentRows, classroomDetail?.students]);
   const filteredGradeRows = learnerGradeRows.filter((learner) => {
@@ -326,7 +354,7 @@ async function loadAssignedCases(id) {
     return [learner.name, learner.utepId, learner.subrole].filter(Boolean).some((value) => String(value).toLowerCase().includes(search));
   });
   const visibleGradeRows = filteredGradeRows.slice((gradePage - 1) * gradesPerPage, gradePage * gradesPerPage);
-  const submittedAssignments = assignmentRows.filter((assignment) => ["Pending Review", "Approved", "Returned"].includes(assignment.noteStatus)).length;
+  const submittedAssignments = assignmentRows.filter(isSubmitted).length;
   const gradedAssignments = assignmentRows.filter((assignment) => assignment.grade).length;
   const gradeRowsWithScores = learnerGradeRows.filter((learner) => learner.percentage !== null);
   const classAverage = gradeRowsWithScores.length
@@ -492,6 +520,7 @@ async function loadAssignedCases(id) {
                       </thead>
                       <tbody>
                         {assignedCases.map((item) => {
+                          const sim = item.simulation;
                           const submitted = item.students.filter((student) => ["Pending Review", "Approved", "Returned"].includes(student.noteStatus)).length;
                           const graded = item.students.filter((student) => student.grade).length;
                           return (
@@ -499,9 +528,19 @@ async function loadAssignedCases(id) {
                               <td><strong>{item.title}</strong><small>Patient: {item.patientName}</small></td>
                               <td>{item.noteType.toUpperCase()}</td>
                               <td>{item.dueAt ? new Date(item.dueAt).toLocaleString() : "No due date"}</td>
-                              <td>{item.students.length}</td>
-                              <td>{submitted} / {item.students.length}</td>
-                              <td>{graded} / {item.students.length}</td>
+                              <td>{sim ? sim.stepsTotal : item.students.length}</td>
+                              <td>
+                                {sim
+                                  ? `${sim.stepsDone} / ${sim.stepsTotal} steps`
+                                  : `${submitted} / ${item.students.length}`}
+                              </td>
+                              <td>
+                                {sim
+                                  ? sim.status === "completed"
+                                    ? "Ready to review"
+                                    : "In progress"
+                                  : `${graded} / ${item.students.length}`}
+                              </td>
                             </tr>
                           );
                         })}
