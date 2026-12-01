@@ -1,7 +1,7 @@
 export const instructorNavigation = [
   { id: "overview", label: "Overview", icon: "grid" },
   { id: "cohorts", label: "Classes", icon: "patients" },
-  { id: "cases", label: "Scenario library", icon: "calendar" },
+  // { id: "cases", label: "Scenario library", icon: "calendar" },
   { id: "review", label: "Review & grading", icon: "chart" },
   { id: "patients", label: "Patients", icon: "patients" },
 ];
