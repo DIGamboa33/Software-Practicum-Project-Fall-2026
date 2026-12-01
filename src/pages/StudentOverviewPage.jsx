@@ -19,15 +19,21 @@ function StudentOverviewPage({
   const [casesPerPage, setCasesPerPage] = useState(10);
 
   const firstName = user?.name?.split(" ")[0] || "Student";
-  const caseStatusData = useMemo(() => {
-    const totals = cases.reduce((counts, patientCase) => {
-      const status = patientCase.encounter_status || "Not started";
-      counts[status] = (counts[status] || 0) + 1;
-      return counts;
-    }, {});
+    const caseStatusData = useMemo(() => {
+    const totals = cases
+      .filter((patientCase) => !patientCase.locked)
+      .reduce((counts, patientCase) => {
+        const status = patientCase.encounter_status || "Not started";
+        counts[status] = (counts[status] || 0) + 1;
+        return counts;
+      }, {});
     return Object.entries(totals).map(([name, value]) => ({ name, value }));
   }, [cases]);
-  const activeCases = cases.filter((patientCase) => !["Checked out", "Completed"].includes(patientCase.encounter_status)).length;
+  const activeCases = cases.filter(
+    (patientCase) =>
+      !patientCase.locked &&
+      !["Checked out", "Completed"].includes(patientCase.encounter_status),
+  ).length;
   const visibleCases = cases.slice((casePage - 1) * casesPerPage, casePage * casesPerPage);
 
   useEffect(() => {
@@ -70,6 +76,7 @@ function StudentOverviewPage({
   }, [mode]);
 
   function openCase(patientCase) {
+    if (patientCase.locked) return;
     onNavigate(
       mode === "training" ? "trainingCaseDetail" : "caseDetail",
       {
@@ -180,106 +187,98 @@ function StudentOverviewPage({
                     style={{
                       position: "sticky",
                       right: 0,
-                      backgroundColor: "#fff",
+                      backgroundColor: "#f8fafc",
                       zIndex: 2,
                     }}
                   />
                 </tr>
               </thead>
 
-              <tbody>
+                            <tbody>
                 {visibleCases.map((patientCase) => {
-                  const isHovered =
-                    hoveredCaseId === patientCase.id;
+                  const isLocked = Boolean(patientCase.locked);
+                  const rowKey = patientCase.lock_key ?? patientCase.id;
+                  const waitingText = patientCase.waiting_on
+                    ? `Waiting on ${patientCase.waiting_on}`
+                    : "Waiting on the previous step";
 
-                  const rowBackground = isHovered
-                    ? "#f1f5f9"
-                    : "#fff";
+                  const isHovered = !isLocked && hoveredCaseId === rowKey;
+                  const rowBackground = isLocked
+                    ? "#f8fafc"
+                    : isHovered
+                      ? "#f1f5f9"
+                      : "#fff";
 
                   return (
                     <tr
-                      key={patientCase.id}
-                      onClick={() => openCase(patientCase)}
+                      key={rowKey}
+                      onClick={isLocked ? undefined : () => openCase(patientCase)}
                       onKeyDown={(event) => {
-                        if (
-                          event.target !== event.currentTarget
-                        ) {
-                          return;
-                        }
-
-                        if (
-                          event.key === "Enter" ||
-                          event.key === " "
-                        ) {
+                        if (isLocked || event.target !== event.currentTarget) return;
+                        if (event.key === "Enter" || event.key === " ") {
                           event.preventDefault();
                           openCase(patientCase);
                         }
                       }}
-                      onMouseEnter={() =>
-                        setHoveredCaseId(patientCase.id)
-                      }
-                      onMouseLeave={() =>
-                        setHoveredCaseId(null)
-                      }
-                      onFocus={() =>
-                        setHoveredCaseId(patientCase.id)
-                      }
+                      onMouseEnter={() => !isLocked && setHoveredCaseId(rowKey)}
+                      onMouseLeave={() => setHoveredCaseId(null)}
+                      onFocus={() => !isLocked && setHoveredCaseId(rowKey)}
                       onBlur={(event) => {
-                        if (
-                          !event.currentTarget.contains(
-                            event.relatedTarget
-                          )
-                        ) {
+                        if (!event.currentTarget.contains(event.relatedTarget)) {
                           setHoveredCaseId(null);
                         }
                       }}
-                      tabIndex={0}
-                      aria-label={`Open case for ${patientCase.patient_name}`}
+                      tabIndex={isLocked ? -1 : 0}
+                      aria-disabled={isLocked || undefined}
+                      aria-label={
+                        isLocked
+                          ? `${patientCase.patient_name}: locked. ${waitingText}`
+                          : `Open case for ${patientCase.patient_name}`
+                      }
+                      title={
+                        isLocked
+                          ? `${waitingText}. You can start once they finish.`
+                          : undefined
+                      }
                       style={{
-                        cursor: "pointer",
+                        cursor: isLocked ? "not-allowed" : "pointer",
                         backgroundColor: rowBackground,
-                        transition:
-                          "background-color 0.15s ease",
+                        opacity: isLocked ? 0.75 : 1,
+                        transition: "background-color 0.15s ease",
                       }}
                     >
                       {/* PATIENT NAME AND CASE TITLE */}
-                      <td
-                      style={{
-                        whiteSpace: "normal",
-                        verticalAlign: "middle",
-                      }}
-                    >
-                      <div
-                        style={{
-                          display: "flex",
-                          flexDirection: "column",
-                          alignItems: "flex-start",
-                          gap: "4px",
-                        }}
-                      >
-                        <span
+                      <td style={{ whiteSpace: "normal", verticalAlign: "middle" }}>
+                        <div
                           style={{
-                            fontSize: "1.125rem",
-                            fontWeight: 700,
-                            color: "#334155",
-                            lineHeight: 1.4,
+                            display: "flex",
+                            flexDirection: "column",
+                            alignItems: "flex-start",
+                            gap: "4px",
                           }}
                         >
-                          {patientCase.patient_name}
-                        </span>
-
-                        <span
-                          style={{
-                            fontSize: "0.875rem",
-                            fontWeight: 400,
-                            color: "#64748b",
-                            lineHeight: 1.4,
-                          }}
-                        >
-                          {patientCase.title}
-                        </span>
-                      </div>
-                    </td>
+                          <span
+                            style={{
+                              fontSize: "1.125rem",
+                              fontWeight: 700,
+                              color: "#334155",
+                              lineHeight: 1.4,
+                            }}
+                          >
+                            {patientCase.patient_name}
+                          </span>
+                          <span
+                            style={{
+                              fontSize: "0.875rem",
+                              fontWeight: 400,
+                              color: "#64748b",
+                              lineHeight: 1.4,
+                            }}
+                          >
+                            {patientCase.title}
+                          </span>
+                        </div>
+                      </td>
 
                       {/* CHIEF COMPLAINT */}
                       <td
@@ -290,7 +289,11 @@ function StudentOverviewPage({
                           lineHeight: 1.5,
                         }}
                       >
-                        {patientCase.chief_complaint}
+                        {isLocked
+                          ? "--"
+                          : patientCase.is_simulation
+                            ? patientCase.display_chief_complaint
+                            : patientCase.chief_complaint}
                       </td>
 
                       {/* ENCOUNTER STATUS */}
@@ -310,9 +313,21 @@ function StudentOverviewPage({
                             overflowWrap: "anywhere",
                           }}
                         >
-                          {patientCase.encounter_status ||
-                            "Not started"}
+                          {isLocked
+                            ? "Locked"
+                            : patientCase.encounter_status || "Not started"}
                         </span>
+                        {isLocked && (
+                          <div
+                            style={{
+                              marginTop: 4,
+                              fontSize: "0.8rem",
+                              color: "#64748b",
+                            }}
+                          >
+                            {waitingText}
+                          </div>
+                        )}
                       </td>
 
                       {/* STICKY ARROW */}
@@ -325,26 +340,27 @@ function StudentOverviewPage({
                           textAlign: "center",
                           padding: "8px 4px",
                           zIndex: 1,
-                          transition:
-                            "background-color 0.15s ease",
+                          transition: "background-color 0.15s ease",
                         }}
                       >
-                        <button
-                          className="row-action"
-                          type="button"
-                          aria-label={`Open ${patientCase.patient_name}`}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            openCase(patientCase);
-                          }}
-                          style={{
-                            cursor: "pointer",
-                            transition:
-                              "background-color 0.15s ease, color 0.15s ease",
-                          }}
-                        >
-                          Details
-                        </button>
+                        {!isLocked && (
+                          <button
+                            className="row-action"
+                            type="button"
+                            aria-label={`Open ${patientCase.patient_name}`}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              openCase(patientCase);
+                            }}
+                            style={{
+                              cursor: "pointer",
+                              transition:
+                                "background-color 0.15s ease, color 0.15s ease",
+                            }}
+                          >
+                            Details
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );
