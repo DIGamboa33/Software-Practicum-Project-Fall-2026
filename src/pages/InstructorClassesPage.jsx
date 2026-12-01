@@ -523,6 +523,7 @@ async function loadAssignedCases(id) {
                           const sim = item.simulation;
                           const submitted = item.students.filter((student) => ["Pending Review", "Approved", "Returned"].includes(student.noteStatus)).length;
                           const graded = item.students.filter((student) => student.grade).length;
+                          const simPossible = item.students.find((student) => student.grade)?.grade?.possiblePoints;
                           return (
                             <tr key={item.caseId}>
                               <td><strong>{item.title}</strong><small>Patient: {item.patientName}</small></td>
@@ -536,9 +537,13 @@ async function loadAssignedCases(id) {
                               </td>
                               <td>
                                 {sim
-                                  ? sim.status === "completed"
-                                    ? "Ready to review"
-                                    : "In progress"
+                                  ? sim.review
+                                    ? sim.review.status === "approved"
+                                      ? "Approved"
+                                      : "Reviewed"
+                                    : sim.status === "completed"
+                                      ? "Ready to review"
+                                      : "In progress"
                                   : `${graded} / ${item.students.length}`}
                               </td>
                             </tr>

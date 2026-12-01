@@ -2745,6 +2745,39 @@ studentRouter.get("/assignments/:assignmentId/grading", async (request, response
       });
     }
 
+        // Simulation work is graded once for the whole team (simulation_reviews).
+    let simulationReview = null;
+    let simulationGraded = true;
+
+    const { data: simStep, error: simStepError } = await learning
+      .from("simulation_steps")
+      .select("encounter_id")
+      .eq("assignment_id", assignment.id)
+      .maybeSingle();
+
+    if (simStepError) throw simStepError;
+
+    if (simStep) {
+      const [reviewResult, caseResult] = await Promise.all([
+        learning
+          .from("simulation_reviews")
+          .select("status, points, overall_feedback, student_feedback, reviewed_at")
+          .eq("encounter_id", simStep.encounter_id)
+          .maybeSingle(),
+        learning
+          .from("cases")
+          .select("is_graded")
+          .eq("id", assignment.case_id)
+          .maybeSingle(),
+      ]);
+
+      if (reviewResult.error) throw reviewResult.error;
+      if (caseResult.error) throw caseResult.error;
+
+      simulationReview = reviewResult.data || null;
+      simulationGraded = caseResult.data?.is_graded !== false;
+    }
+
     const [rubricResult, notesResult] = await Promise.all([
       learning
         .from("rubric_criteria")
@@ -2797,7 +2830,7 @@ studentRouter.get("/assignments/:assignmentId/grading", async (request, response
     }
 
     // The full rubric, with points filled in where the instructor scored.
-    const rubric = (rubricResult.data || []).map((criterion) => {
+    let rubric = (rubricResult.data || []).map((criterion) => {
       const score = scoresByCriterion.get(criterion.id);
 
       return {
@@ -2809,14 +2842,41 @@ studentRouter.get("/assignments/:assignmentId/grading", async (request, response
       };
     });
 
+        let reviewOut = review
+      ? {
+          decision: review.decision,
+          comments: review.comments,
+          created_at: review.created_at,
+        }
+      : null;
+
+    if (simulationReview) {
+      // Everyone on the team sees the team grade and overall feedback,
+      // plus only their own note, never a teammate's.
+      const ownFeedback = simulationReview.student_feedback?.[user.id];
+
+      reviewOut = {
+        decision: simulationReview.status,
+        comments: [
+          simulationReview.overall_feedback,
+          ownFeedback ? `Feedback for you: ${ownFeedback}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+        created_at: simulationReview.reviewed_at,
+      };
+
+      rubric = simulationGraded
+        ? rubric.map((item, index) => ({
+            ...item,
+            points: index === 0 ? Number(simulationReview.points ?? 0) : 0,
+          }))
+        : [];
+    }
+
+
     return response.json({
-      review: review
-        ? {
-            decision: review.decision,
-            comments: review.comments,
-            created_at: review.created_at,
-          }
-        : null,
+      review: reviewOut,
       rubric,
       dueAt: assignment.due_at,
       attempts,
