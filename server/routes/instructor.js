@@ -1859,7 +1859,7 @@ instructorRouter.get("/simulations", async (request, response) => {
       learning.from("cases").select("id, title, patient_name, is_graded").in("id", caseIds),
       learning
         .from("simulation_steps")
-        .select("encounter_id, status")
+        .select("encounter_id, status,assignment_id")
         .in("encounter_id", encounterIds),
       learning
         .from("simulation_reviews")
@@ -1906,6 +1906,7 @@ instructorRouter.get("/simulations", async (request, response) => {
         createdAt: encounter.created_at,
         stepsTotal: steps.length,
         stepsDone: steps.filter((s) => s.status === "done").length,
+        assignmentIds: steps.map((s) => s.assignment_id).filter(Boolean),
         review: review
           ? { status: review.status, points: review.points, reviewedAt: review.reviewed_at }
           : null,
