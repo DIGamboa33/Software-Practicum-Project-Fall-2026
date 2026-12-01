@@ -356,9 +356,10 @@ function AdminAcademicsPage() {
       </section>
 
       {isCreateOpen && (
-        <section className="panel admin-academics-form-panel">
-          <div className="panel__header"><div><p className="section-label">Admin provisioned classroom</p><h2>Create a class</h2></div><button aria-label="Close classroom form" className="row-action" onClick={() => setIsCreateOpen(false)} type="button">×</button></div>
-          <form className="admin-form" onSubmit={submitClassroom}>
+        <div className="account-modal-backdrop" onMouseDown={() => setIsCreateOpen(false)}>
+          <section aria-labelledby="create-classroom-modal-title" aria-modal="true" className="panel account-detail-modal admin-academics-modal" onMouseDown={(event) => event.stopPropagation()} role="dialog">
+            <div className="panel__header"><div><p className="section-label">Admin provisioned classroom</p><h2 id="create-classroom-modal-title">Create a class</h2></div><button aria-label="Close classroom form" className="row-action" onClick={() => setIsCreateOpen(false)} type="button">×</button></div>
+            <form className="admin-form" onSubmit={submitClassroom}>
             <label>CRN<input onChange={(event) => updateClassroom("crn", event.target.value)} required value={classroomForm.crn} /></label>
             <label>Full name<input onChange={(event) => updateClassroom("fullName", event.target.value)} required value={classroomForm.fullName} /></label>
             <label>Short name<input onChange={(event) => updateClassroom("shortName", event.target.value)} required value={classroomForm.shortName} /></label>
@@ -409,21 +410,24 @@ function AdminAcademicsPage() {
               </div>
             </fieldset>
 
-            <div className="admin-form__actions"><button className="secondary-button" onClick={() => setIsCreateOpen(false)} type="button">Cancel</button><button className="primary-button" disabled={isSaving} type="submit">{isSaving ? "Creating…" : "Create classroom"}</button></div>
-          </form>
-        </section>
+              <div className="admin-form__actions"><button className="secondary-button" onClick={() => setIsCreateOpen(false)} type="button">Cancel</button><button className="primary-button" disabled={isSaving} type="submit">{isSaving ? "Creating…" : "Create classroom"}</button></div>
+            </form>
+          </section>
+        </div>
       )}
 
       {isBulkOpen && (
-        <section className="panel admin-academics-form-panel">
-          <div className="panel__header"><div><p className="section-label">Student provisioning</p><h2>Create student accounts in bulk</h2></div><button aria-label="Close bulk student form" className="row-action" onClick={() => setIsBulkOpen(false)} type="button">×</button></div>
-          <form className="bulk-student-form" onSubmit={submitBulkStudents}>
+        <div className="account-modal-backdrop" onMouseDown={() => setIsBulkOpen(false)}>
+          <section aria-labelledby="bulk-students-modal-title" aria-modal="true" className="panel account-detail-modal admin-academics-modal admin-academics-modal--bulk" onMouseDown={(event) => event.stopPropagation()} role="dialog">
+            <div className="panel__header"><div><p className="section-label">Student provisioning</p><h2 id="bulk-students-modal-title">Create student accounts in bulk</h2></div><button aria-label="Close bulk student form" className="row-action" onClick={() => setIsBulkOpen(false)} type="button">×</button></div>
+            <form className="bulk-student-form" onSubmit={submitBulkStudents}>
             <label>Discipline<select onChange={(event) => setBulkSubroleId(event.target.value)} required value={bulkSubroleId}><option value="">Choose discipline</option>{academics.subroles.map((subrole) => <option key={subrole.id} value={subrole.id}>{subrole.name}</option>)}</select></label>
             <label>Student rows <span>One per line: First name, Last name, UTEP ID (optional)</span><textarea onChange={(event) => setBulkRows(event.target.value)} placeholder={"Avery, Morgan, 80123456\nElena, Rivera, 80123457"} required value={bulkRows} /></label>
             <p className="bulk-student-form__hint">Careflow creates unique <strong>first.last.123456@careflow.test</strong> accounts with a temporary password shown once after creation.</p>
-            <div className="admin-form__actions"><button className="secondary-button" onClick={() => setIsBulkOpen(false)} type="button">Cancel</button><button className="primary-button" disabled={isSaving} type="submit">{isSaving ? "Creating accounts…" : "Create student accounts"}</button></div>
-          </form>
-        </section>
+              <div className="admin-form__actions"><button className="secondary-button" onClick={() => setIsBulkOpen(false)} type="button">Cancel</button><button className="primary-button" disabled={isSaving} type="submit">{isSaving ? "Creating accounts…" : "Create student accounts"}</button></div>
+            </form>
+          </section>
+        </div>
       )}
 
       <section className="admin-academics-toolbar panel">

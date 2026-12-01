@@ -154,8 +154,8 @@ function AdminOperationsDashboard({ user }) {
 
     {
       label: "Instructor cases",
-      value: "—",
-      description: "Scenario database not connected yet",
+      value: stats?.instructorCaseCount || 0,
+      description: "Case scenarios created by instructors",
       icon: "grid",
     },
   ];
@@ -184,6 +184,31 @@ function AdminOperationsDashboard({ user }) {
         </div>
       </section>
 
+      <section className="panel role-dashboard__notice">
+        <span>↗</span>
+
+        <div>
+          <p className="section-label">
+            System overview
+          </p>
+
+          <h2>
+            Careflow database is connected
+          </h2>
+
+          <p>
+            {patients} patients, {instructors} instructors,
+            {" "}
+            {students} students, and {admins} administrators
+            are currently registered in Careflow.
+          </p>
+
+          <p>
+            {stats?.usersWithSubrole || 0} users currently have
+            a discipline or subrole assigned.
+          </p>
+        </div>
+      </section>
 
       {/* Main statistics */}
       <section className="role-dashboard__areas">
@@ -255,36 +280,6 @@ function AdminOperationsDashboard({ user }) {
         ) : (
           <p className="directory-loading">Role distribution will appear once accounts are created.</p>
         )}
-      </section>
-
-
-      {/* Additional system information */}
-      <section className="panel role-dashboard__notice">
-
-        <span>↗</span>
-
-        <div>
-          <p className="section-label">
-            System overview
-          </p>
-
-          <h2>
-            Careflow database is connected
-          </h2>
-
-          <p>
-            {patients} patients, {instructors} instructors,
-            {" "}
-            {students} students, and {admins} administrators
-            are currently registered in Careflow.
-          </p>
-
-          <p>
-            {stats?.usersWithSubrole || 0} users currently have
-            a discipline or subrole assigned.
-          </p>
-        </div>
-
       </section>
 
     </div>
