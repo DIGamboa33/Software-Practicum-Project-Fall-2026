@@ -356,6 +356,8 @@ export default function PharmacyNotesPage({
   onNavigate,
   user,
   selectedCaseId,
+  patientChart = null,
+  chartVitals = [],
   embedded = false,
   simulationReadOnly = false,
   onSelectNote,
@@ -435,12 +437,13 @@ export default function PharmacyNotesPage({
       ? (+vitals.weight / (+vitals.height / 100) ** 2).toFixed(1)
       : "";
 
+  const currentChart = patientChart ?? patient;
+
   const chart = [
-    ["Chief Complaint", patient?.chief_complaint],
-    ["Medical / Surgical History", patient?.history],
-    ["Chart Diagnoses", patient?.diagnoses ?? patient?.diagnosis],
-    ["Current Medications", patient?.medications],
-    ["Allergies", patient?.allergies],
+    ["Chief Complaint", currentChart?.chief_complaint],
+    ["Medical / Surgical History", currentChart?.history],
+    ["Current Medications", currentChart?.medications],
+    ["Allergies", currentChart?.allergies],
   ];
 
   useEffect(() => {
@@ -1308,12 +1311,14 @@ export default function PharmacyNotesPage({
 
             {soap && tab === 1 && (
               <div className="panel" style={box}>
-                <h4>Vital Signs and Measurements</h4>
+                <h4>Current Vitals (Read-only)</h4>
+                <Details items={chartVitals} />
+              </div>
+            )}
 
-                <p>
-                  <strong>Existing chart results:</strong>{" "}
-                  {shown(patient.results)}
-                </p>
+            {soap && tab === 1 && (
+              <div className="panel" style={box}>
+                <h4>Vital Signs and Measurements</h4>
 
                 <div className="detail-form-grid">
                   {VITALS.map(([key, label]) => (

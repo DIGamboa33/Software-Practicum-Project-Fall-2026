@@ -17,7 +17,6 @@ import {
   fetchStudentCases,
   fetchStudentPharmacyNotes,
   fetchStudentNursingNotes,
-  fetchStudentPsychologyNotes,
   updateStudentCaseStatus,
 } from "../lib/api";
 import StudentMedicationsPage from "./StudentMedicationsPage";
@@ -488,9 +487,7 @@ export default function StudentCaseDetailPage({
         const result =
           user?.subrole === "Nursing"
             ? await fetchStudentNursingNotes(assignmentId)
-            : user?.subrole === "Psychology"
-              ? await fetchStudentPsychologyNotes(assignmentId)
-              : await fetchStudentPharmacyNotes(assignmentId);
+            : await fetchStudentPharmacyNotes(assignmentId);
 
         const notes = Array.isArray(result)
           ? result
@@ -681,15 +678,13 @@ export default function StudentCaseDetailPage({
         ])[0]
       : patient.vitals ?? patient.current_vitals;
 
-    const simulationVitals = sortRecent(vitalsList, [
-      "recorded_at",
-      "created_at",
-      "measured_at",
-    ])[0];
+  const latestVitals = sortRecent(vitalsList, [
+    "recorded_at",
+    "created_at",
+    "measured_at",
+  ])[0];
 
-    const vitals = nurseSim.isSimulation
-      ? simulationVitals ?? caseVitals
-      : caseVitals;
+  const vitals = latestVitals ?? caseVitals;
 
   const handleSaveVital = async (formData) => {
     try {
@@ -2134,6 +2129,27 @@ async function persistAttachments(nextVitalId, nextLabOrderIds) {
                   simulationReadOnly={
                     nurseSim.isSimulation && !canEditSpecialist
                   }
+                  patientChart={{
+                    ...patient,
+
+                    chief_complaint:
+                      activeChiefComplaint ||
+                      frontDeskValue(
+                        "reason_for_visit",
+                        patient.chief_complaint
+                      ),
+
+                    history: nurseSim.isSimulation
+                      ? nurseSim.medicalHistoryField.value
+                      : patient.medical_history ?? patient.history,
+
+                    allergies: nurseSim.isSimulation
+                      ? nurseSim.allergiesField.value
+                      : patient.allergies,
+
+                    medications: patient.medications,
+                  }}
+                  chartVitals={vitalFields}
                   embedded
                 />
               )}
