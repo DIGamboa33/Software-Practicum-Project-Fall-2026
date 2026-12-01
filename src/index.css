@@ -1776,6 +1776,9 @@ button {
   gap: 15px;
   margin-top: 17px;
 }
+.role-dashboard__notice + .role-dashboard__areas {
+  margin-top: 24px;
+}
 .role-dashboard__notice > span {
   display: grid;
   width: 36px;
@@ -1854,7 +1857,8 @@ button {
 .admin-bar-chart i { height: 8px; overflow: hidden; border-radius: 100px; background: #edf0f7; }
 .admin-bar-chart b { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #7185dc, #9aa9eb); }
 .admin-bar-chart--mint b { background: linear-gradient(90deg, #66bba5, #9bd9cb); }
-.admin-academics-form-panel { margin-bottom: 17px; }
+.admin-academics-modal { width: min(960px, 100%); }
+.admin-academics-modal--bulk { width: min(720px, 100%); }
 .admin-academics-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 17px; }
 .admin-academics-toolbar h2, .academic-detail-panel h2, .academic-student-panel h2 { margin: 2px 0 0; color: #34405b; font-family: Manrope, sans-serif; font-size: 18px; }
 .admin-academics-toolbar label, .bulk-student-form label { display: grid; gap: 6px; color: #65738b; font-size: 11px; font-weight: 700; }

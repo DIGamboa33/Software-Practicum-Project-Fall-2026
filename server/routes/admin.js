@@ -91,7 +91,7 @@ async function getRoleAndSubrole(supabaseAdmin, roleId, subroleId) {
   return { role, subrole: subroleResult.data };
 }
 
-function buildStats(users) {
+function buildStats(users, instructorCaseCount = 0) {
   const oneWeekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
   const roleCounts = users.reduce((counts, user) => {
     const role = user.role || "Unassigned";
@@ -105,6 +105,7 @@ function buildStats(users) {
       (user) => user.createdAt && new Date(user.createdAt).getTime() >= oneWeekAgo,
     ).length,
     usersWithSubrole: users.filter((user) => user.subrole).length,
+    instructorCaseCount,
     roleBreakdown: Object.entries(roleCounts)
       .map(([name, count]) => ({ name, count }))
       .sort((first, second) => second.count - first.count),
@@ -117,7 +118,11 @@ adminRouter.get("/users", async (request, response) => {
     if (!adminContext) return;
     const { supabaseAdmin } = adminContext;
 
-    const [{ data: profiles, error: profilesError }, authResult] =
+    const [
+      { data: profiles, error: profilesError },
+      authResult,
+      { data: cases, error: casesError },
+    ] =
       await Promise.all([
         supabaseAdmin
           .from("profiles")
@@ -126,12 +131,13 @@ adminRouter.get("/users", async (request, response) => {
           )
           .order("created_at", { ascending: false }),
         supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 1000 }),
+        supabaseAdmin.schema("learning").from("cases").select("created_by"),
       ]);
 
-    if (profilesError || authResult.error) {
+    if (profilesError || authResult.error || casesError) {
       console.error(
         "Unable to load admin directory:",
-        profilesError?.message || authResult.error?.message,
+        profilesError?.message || authResult.error?.message || casesError?.message,
       );
       return response.status(500).json({ message: "Unable to load the user directory." });
     }
@@ -168,7 +174,19 @@ adminRouter.get("/users", async (request, response) => {
       )
       : directory;
 
-    return response.json({ users, stats: buildStats(directory) });
+    const instructorIds = new Set(
+      (profiles || [])
+        .filter((profile) => getRelationName(profile.roles) === "Instructor")
+        .map((profile) => profile.id),
+    );
+    const instructorCaseCount = (cases || []).filter((patientCase) =>
+      instructorIds.has(patientCase.created_by),
+    ).length;
+
+    return response.json({
+      users,
+      stats: buildStats(directory, instructorCaseCount),
+    });
   } catch (error) {
     console.error("Unable to load admin directory:", error);
     return response.status(500).json({ message: "Unable to load the user directory." });
