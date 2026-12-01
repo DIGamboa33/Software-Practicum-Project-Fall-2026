@@ -1820,6 +1820,282 @@ instructorRouter.get("/classrooms/:classroomId/assignments", async (request, res
   }
 });
 
+// ---------- Simulation review (grading) ----------
+
+instructorRouter.get("/simulations", async (request, response) => {
+  try {
+    const context = await requireInstructor(request, response);
+    if (!context) return;
+    const { supabaseAdmin: admin, profile } = context;
+    const learning = admin.schema("learning");
+
+    const { data: encounters, error } = await learning
+      .from("simulation_encounters")
+      .select("id, case_id, classroom_id, status, created_at")
+      .order("created_at", { ascending: false });
+    if (error) throw error;
+
+    // Keep only encounters from classrooms this instructor can access.
+    const accessByClassroom = new Map();
+    const allowed = [];
+    for (const encounter of encounters || []) {
+      if (!accessByClassroom.has(encounter.classroom_id)) {
+        accessByClassroom.set(
+          encounter.classroom_id,
+          await verifyClassroomAccess(admin, profile, encounter.classroom_id),
+        );
+      }
+      const access = accessByClassroom.get(encounter.classroom_id);
+      if (access) {
+        allowed.push({ ...encounter, classroomName: access.classroom?.short_name || "" });
+      }
+    }
+    if (!allowed.length) return response.json({ simulations: [] });
+
+    const encounterIds = allowed.map((e) => e.id);
+    const caseIds = [...new Set(allowed.map((e) => e.case_id))];
+
+    const [casesResult, stepsResult, reviewsResult, criteriaResult] = await Promise.all([
+      learning.from("cases").select("id, title, patient_name, is_graded").in("id", caseIds),
+      learning
+        .from("simulation_steps")
+        .select("encounter_id, status,assignment_id")
+        .in("encounter_id", encounterIds),
+      learning
+        .from("simulation_reviews")
+        .select("encounter_id, status, points, reviewed_at")
+        .in("encounter_id", encounterIds),
+      learning.from("rubric_criteria").select("case_id, max_points").in("case_id", caseIds),
+    ]);
+    const queryError =
+      casesResult.error || stepsResult.error || reviewsResult.error || criteriaResult.error;
+    if (queryError) throw queryError;
+
+    const casesById = new Map((casesResult.data || []).map((c) => [c.id, c]));
+    const reviewByEncounter = new Map((reviewsResult.data || []).map((r) => [r.encounter_id, r]));
+
+    const maxPointsByCase = new Map();
+    for (const criterion of criteriaResult.data || []) {
+      maxPointsByCase.set(
+        criterion.case_id,
+        (maxPointsByCase.get(criterion.case_id) || 0) + Number(criterion.max_points || 0),
+      );
+    }
+
+    const stepsByEncounter = new Map();
+    for (const step of stepsResult.data || []) {
+      const list = stepsByEncounter.get(step.encounter_id) || [];
+      list.push(step);
+      stepsByEncounter.set(step.encounter_id, list);
+    }
+
+    const simulations = allowed.map((encounter) => {
+      const patientCase = casesById.get(encounter.case_id);
+      const steps = stepsByEncounter.get(encounter.id) || [];
+      const review = reviewByEncounter.get(encounter.id);
+      return {
+        encounterId: encounter.id,
+        caseId: encounter.case_id,
+        title: patientCase?.title || "Untitled case",
+        patientName: patientCase?.patient_name || "Unknown patient",
+        classroomId: encounter.classroom_id,
+        classroomName: encounter.classroomName,
+        isGraded: patientCase?.is_graded !== false,
+        maxPoints: maxPointsByCase.get(encounter.case_id) || 0,
+        status: encounter.status,
+        createdAt: encounter.created_at,
+        stepsTotal: steps.length,
+        stepsDone: steps.filter((s) => s.status === "done").length,
+        assignmentIds: steps.map((s) => s.assignment_id).filter(Boolean),
+        review: review
+          ? { status: review.status, points: review.points, reviewedAt: review.reviewed_at }
+          : null,
+      };
+    });
+
+    return response.json({ simulations });
+  } catch (error) {
+    console.error("Unable to load simulations:", error.message || error);
+    return response.status(500).json({ message: "Unable to load simulations." });
+  }
+});
+
+instructorRouter.get("/simulations/:encounterId", async (request, response) => {
+  try {
+    const context = await requireInstructor(request, response);
+    if (!context) return;
+    const { supabaseAdmin: admin, profile } = context;
+    const learning = admin.schema("learning");
+
+    const { data: encounter, error } = await learning
+      .from("simulation_encounters")
+      .select("id, case_id, classroom_id, status, shared_data")
+      .eq("id", request.params.encounterId)
+      .maybeSingle();
+    if (error) throw error;
+
+    const access = encounter
+      ? await verifyClassroomAccess(admin, profile, encounter.classroom_id)
+      : null;
+    if (!encounter || !access) {
+      return response.status(404).json({ message: "Simulation not found." });
+    }
+
+    const [caseResult, stepsResult, reviewResult, criteriaResult] = await Promise.all([
+      learning
+        .from("cases")
+        .select("id, title, patient_name, is_graded, instructions")
+        .eq("id", encounter.case_id)
+        .maybeSingle(),
+      learning
+        .from("simulation_steps")
+        .select("step_key, step_order, student_id, assignment_id, status")
+        .eq("encounter_id", encounter.id)
+        .order("step_order"),
+      learning
+        .from("simulation_reviews")
+        .select("status, points, overall_feedback, student_feedback, reviewed_at")
+        .eq("encounter_id", encounter.id)
+        .maybeSingle(),
+      learning.from("rubric_criteria").select("max_points").eq("case_id", encounter.case_id),
+    ]);
+    const queryError =
+      caseResult.error || stepsResult.error || reviewResult.error || criteriaResult.error;
+    if (queryError) throw queryError;
+
+    const studentIds = [
+      ...new Set((stepsResult.data || []).map((s) => s.student_id).filter(Boolean)),
+    ];
+    const { data: profiles, error: profilesError } = studentIds.length
+      ? await admin.from("profiles").select("id, first_name, last_name").in("id", studentIds)
+      : { data: [], error: null };
+    if (profilesError) throw profilesError;
+
+    const namesById = new Map(
+      (profiles || []).map((p) => [
+        p.id,
+        `${p.first_name || ""} ${p.last_name || ""}`.trim() || "Unknown student",
+      ]),
+    );
+    const labelByKey = new Map(SIMULATION_STEPS.map((d) => [d.key, d.label]));
+
+    return response.json({
+      encounterId: encounter.id,
+      status: encounter.status,
+      sharedData: encounter.shared_data || {},
+      case: caseResult.data,
+      maxPoints: (criteriaResult.data || []).reduce(
+        (total, c) => total + Number(c.max_points || 0),
+        0,
+      ),
+      steps: (stepsResult.data || []).map((step) => ({
+        stepKey: step.step_key,
+        label: labelByKey.get(step.step_key) || step.step_key,
+        studentId: step.student_id,
+        studentName: namesById.get(step.student_id) || "Unassigned",
+        assignmentId: step.assignment_id,
+        status: step.status,
+      })),
+      review: reviewResult.data
+        ? {
+            status: reviewResult.data.status,
+            points: reviewResult.data.points,
+            overallFeedback: reviewResult.data.overall_feedback || "",
+            studentFeedback: reviewResult.data.student_feedback || {},
+            reviewedAt: reviewResult.data.reviewed_at,
+          }
+        : null,
+    });
+  } catch (error) {
+    console.error("Unable to load simulation:", error.message || error);
+    return response.status(500).json({ message: "Unable to load simulation." });
+  }
+});
+
+instructorRouter.patch("/simulations/:encounterId/review", async (request, response) => {
+  try {
+    const context = await requireInstructor(request, response);
+    if (!context) return;
+    const { supabaseAdmin: admin, profile } = context;
+    const learning = admin.schema("learning");
+
+    const status = request.body?.status;
+    if (!["reviewed", "approved"].includes(status)) {
+      return response.status(400).json({ message: "Status must be reviewed or approved." });
+    }
+
+    const { data: encounter, error } = await learning
+      .from("simulation_encounters")
+      .select("id, case_id, classroom_id, status")
+      .eq("id", request.params.encounterId)
+      .maybeSingle();
+    if (error) throw error;
+
+    const access = encounter
+      ? await verifyClassroomAccess(admin, profile, encounter.classroom_id)
+      : null;
+    if (!encounter || !access) {
+      return response.status(404).json({ message: "Simulation not found." });
+    }
+    if (encounter.status !== "completed") {
+      return response
+        .status(400)
+        .json({ message: "Every role must finish its step before the simulation can be reviewed." });
+    }
+
+    const [caseResult, criteriaResult, stepsResult] = await Promise.all([
+      learning.from("cases").select("id, is_graded").eq("id", encounter.case_id).maybeSingle(),
+      learning.from("rubric_criteria").select("max_points").eq("case_id", encounter.case_id),
+      learning.from("simulation_steps").select("student_id").eq("encounter_id", encounter.id),
+    ]);
+    const queryError = caseResult.error || criteriaResult.error || stepsResult.error;
+    if (queryError) throw queryError;
+
+    const isGraded = caseResult.data?.is_graded !== false;
+    const maxPoints = (criteriaResult.data || []).reduce(
+      (total, c) => total + Number(c.max_points || 0),
+      0,
+    );
+
+    let points = null;
+    if (isGraded) {
+      points = Number(request.body?.points);
+      if (!Number.isFinite(points) || points < 0 || points > maxPoints) {
+        return response
+          .status(400)
+          .json({ message: `Points must be a number from 0 to ${maxPoints}.` });
+      }
+    }
+
+    // Keep feedback only for students who are actually in this simulation.
+    const memberIds = new Set((stepsResult.data || []).map((s) => s.student_id).filter(Boolean));
+    const studentFeedback = {};
+    for (const [studentId, text] of Object.entries(request.body?.studentFeedback || {})) {
+      const clean = cleanText(text, 2000);
+      if (memberIds.has(studentId) && clean) studentFeedback[studentId] = clean;
+    }
+
+    const { error: saveError } = await learning.from("simulation_reviews").upsert(
+      {
+        encounter_id: encounter.id,
+        status,
+        points,
+        overall_feedback: cleanText(request.body?.overallFeedback, 4000) || null,
+        student_feedback: studentFeedback,
+        reviewed_by: profile.id,
+        reviewed_at: new Date().toISOString(),
+      },
+      { onConflict: "encounter_id" },
+    );
+    if (saveError) throw saveError;
+
+    return response.json({ message: "Simulation review saved." });
+  } catch (error) {
+    console.error("Unable to save simulation review:", error.message || error);
+    return response.status(500).json({ message: "Unable to save simulation review." });
+  }
+});
+
 // GET /api/instructor/patients
 // Retrieve existing patients with their demographic records.
 instructorRouter.get("/patients", async (request, response) => {
