@@ -1,16 +1,24 @@
 import React, { useState, useEffect } from 'react';
-import { fetchBillingDashboard, updateClaimStatus, updateClaimCodes } from  '../lib/api';
+import {
+  completeStudentStep,
+  fetchBillingDashboard,
+  saveStudentEncounterData,
+  updateClaimStatus,
+  updateClaimCodes,
+} from '../lib/api';
 
 export default function BillingDashboardPage() {
   const [activeTab, setActiveTab] = useState('queue');
   const [claims, setClaims] = useState([]);
   const [insuranceProviders, setInsuranceProviders] = useState([]);
+  const [simulationQueue, setSimulationQueue] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
 
   // Modal state for code selection & editing
   const [selectedClaim, setSelectedClaim] = useState(null);
+  const [selectedSimulation, setSelectedSimulation] = useState(null);
   const [isCodingModalOpen, setIsCodingModalOpen] = useState(false);
   const [activeCptCode, setActiveCptCode] = useState('99213');
   const [activeIcd10Code, setActiveIcd10Code] = useState('J02.9');
@@ -27,6 +35,7 @@ export default function BillingDashboardPage() {
       const data = await fetchBillingDashboard();
       setClaims(data.claims || []);
       setInsuranceProviders(data.insuranceProviders || []);
+      setSimulationQueue(data.simulationQueue || []);
     } catch (err) {
       setError(err.message || 'Unable to load billing claims data.');
     } finally {
@@ -47,9 +56,31 @@ export default function BillingDashboardPage() {
   };
 
   const handleSaveCodes = async () => {
-    if (!selectedClaim) return;
+    if (!selectedClaim && !selectedSimulation) return;
     try {
       setError('');
+      if (selectedSimulation) {
+        await saveStudentEncounterData(selectedSimulation.assignmentId, {
+          codes: [{ cpt_code: activeCptCode, icd10_code: activeIcd10Code }],
+          status: 'In progress',
+        });
+        setSimulationQueue((queue) => queue.map((item) => (
+          item.assignmentId === selectedSimulation.assignmentId
+            ? {
+                ...item,
+                billing: {
+                  ...item.billing,
+                  codes: [{ cpt_code: activeCptCode, icd10_code: activeIcd10Code }],
+                  status: 'In progress',
+                },
+              }
+            : item
+        )));
+        setFeedback('Simulation billing codes saved. Finalize the claim when you are ready to close the encounter.');
+        setTimeout(() => setFeedback(''), 5000);
+        return;
+      }
+
       const updated = await updateClaimCodes(selectedClaim.id, activeCptCode, activeIcd10Code);
       setClaims(claims.map(c => c.id === selectedClaim.id ? updated : c));
       setFeedback(`Updated coding selections for claim successfully.`);
@@ -59,6 +90,36 @@ export default function BillingDashboardPage() {
     } catch (err) {
       setError(err.message || 'Failed to update claim codes.');
     }
+  };
+
+  const handleFinalizeSimulation = async () => {
+    if (!selectedSimulation) return;
+
+    try {
+      setError('');
+      await saveStudentEncounterData(selectedSimulation.assignmentId, {
+        codes: [{ cpt_code: activeCptCode, icd10_code: activeIcd10Code }],
+        status: 'Submitted',
+        finalized_at: new Date().toISOString(),
+      });
+      await completeStudentStep(selectedSimulation.assignmentId);
+      setFeedback(`Billing finalized for ${selectedSimulation.patientName}. The simulation is now complete.`);
+      setIsCodingModalOpen(false);
+      setSelectedSimulation(null);
+      await loadDashboardData();
+      setTimeout(() => setFeedback(''), 5000);
+    } catch (err) {
+      setError(err.message || 'Unable to finalize this simulation claim.');
+    }
+  };
+
+  const openSimulationCoding = (simulation) => {
+    const savedCodes = simulation.billing?.codes?.[0] || {};
+    setSelectedClaim(null);
+    setSelectedSimulation(simulation);
+    setActiveCptCode(savedCodes.cpt_code || '99213');
+    setActiveIcd10Code(savedCodes.icd10_code || 'J02.9');
+    setIsCodingModalOpen(true);
   };
 
   // Helper to resolve insurance provider name from ID
@@ -72,6 +133,7 @@ export default function BillingDashboardPage() {
   const settledClaims = claims.filter(c => c.status === 'Paid' || c.status === 'Cancelled');
 
   const metrics = [
+    { label: "Simulation handoffs", value: simulationQueue.length, note: "Final workflow step", tone: "teal" },
     { label: "Active Queue", value: activeClaims.length, note: "Requires coding or review", tone: "amber" },
     { label: "Pending Claims", value: claims.filter(c => c.status === 'Pending').length, note: "Submitted to insurer", tone: "teal" },
     { label: "Paid & Settled", value: claims.filter(c => c.status === 'Paid').length, note: "Completed claims", tone: "indigo" },
@@ -128,6 +190,48 @@ export default function BillingDashboardPage() {
             <small>{metric.note}</small>
           </article>
         ))}
+      </section>
+
+      <section className="panel appointment-page-panel" style={{ marginTop: '24px' }}>
+        <div className="data-panel__toolbar">
+          <div>
+            <p className="section-label">Simulation workflow</p>
+            <h2 style={{ margin: 0, fontFamily: 'Manrope, sans-serif', fontSize: '18px', color: '#283350' }}>Final billing handoffs</h2>
+            <p style={{ margin: '4px 0 0', color: '#64748b', fontSize: '13px' }}>Code and submit the final claim to close each multidisciplinary simulation.</p>
+          </div>
+          <span className="class-case-workspace__count">{simulationQueue.length} ready</span>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Simulation case</th>
+                <th>Patient handoff</th>
+                <th>Classroom</th>
+                <th>Code status</th>
+                <th style={{ textAlign: 'right' }}>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {simulationQueue.length === 0 ? (
+                <tr>
+                  <td colSpan="5" className="empty-table-cell">No simulation handoffs are ready. A case appears here once the specialist completes their visit.</td>
+                </tr>
+              ) : simulationQueue.map((simulation) => {
+                const savedCode = simulation.billing?.codes?.[0];
+                return (
+                  <tr key={simulation.assignmentId}>
+                    <td><strong>{simulation.title}</strong><small>{simulation.patientName}{simulation.patientAge ? ` · ${simulation.patientAge} years` : ''}</small></td>
+                    <td>{simulation.chiefComplaint || simulation.reasonForVisit || 'No handoff summary recorded'}</td>
+                    <td>{simulation.classroomName}<small>{simulation.term || 'Current term'}</small></td>
+                    <td>{savedCode ? <code style={{ fontSize: '11px', background: '#f4f6fb', padding: '3px 6px', borderRadius: '4px' }}>CPT: {savedCode.cpt_code} · ICD-10: {savedCode.icd10_code}</code> : <span className="status-badge status-badge--pending">Needs coding</span>}</td>
+                    <td style={{ textAlign: 'right' }}><button className="primary-button" onClick={() => openSimulationCoding(simulation)} type="button">Code & finalize</button></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       </section>
 
       {/* Tabs navigation */}
@@ -205,6 +309,7 @@ export default function BillingDashboardPage() {
                             type="button" 
                             onClick={() => {
                               setSelectedClaim(claim);
+                              setSelectedSimulation(null);
                               setActiveCptCode(claim.cpt_code);
                               setActiveIcd10Code(claim.icd10_code);
                               setIsCodingModalOpen(true);
@@ -290,18 +395,18 @@ export default function BillingDashboardPage() {
       </section>
 
       {/* Code Selection Modal */}
-      {isCodingModalOpen && selectedClaim && (
+      {isCodingModalOpen && (selectedClaim || selectedSimulation) && (
         <div className="account-modal-backdrop">
           <div className="panel account-detail-modal">
             <div className="panel__header">
               <div>
                 <p className="section-label">Charge Capture & Coding</p>
-                <h2>Edit Incident-to Codes</h2>
+                <h2>{selectedSimulation ? `Finalize ${selectedSimulation.patientName}'s simulation claim` : 'Edit Incident-to Codes'}</h2>
               </div>
               <button 
                 type="button" 
                 className="outline-button" 
-                onClick={() => setIsCodingModalOpen(false)}
+                onClick={() => { setIsCodingModalOpen(false); setSelectedClaim(null); setSelectedSimulation(null); }}
                 style={{ padding: '4px 8px', fontSize: '11px' }}
               >
                 Close
@@ -310,7 +415,9 @@ export default function BillingDashboardPage() {
             
             <div style={{ marginTop: '20px', display: 'grid', gap: '16px' }}>
               <p style={{ fontSize: '12px', color: '#64748b' }}>
-                Select the appropriate ICD-10 diagnosis code and CPT procedure code. (Note: Dollar amounts are omitted per educational billing constraints).
+                {selectedSimulation
+                  ? 'Review the handoff, select the applicable CPT and ICD-10 codes, and finalize to complete the final step of this simulation.'
+                  : 'Select the appropriate ICD-10 diagnosis code and CPT procedure code. (Note: Dollar amounts are omitted per educational billing constraints).'}
               </p>
               
               <div className="soap-field">
@@ -344,7 +451,7 @@ export default function BillingDashboardPage() {
                 <button 
                   type="button" 
                   className="outline-button" 
-                  onClick={() => setIsCodingModalOpen(false)}
+                  onClick={() => { setIsCodingModalOpen(false); setSelectedClaim(null); setSelectedSimulation(null); }}
                 >
                   Cancel
                 </button>
@@ -355,6 +462,15 @@ export default function BillingDashboardPage() {
                 >
                   Save Code Selection
                 </button>
+                {selectedSimulation && (
+                  <button
+                    type="button"
+                    className="primary-button"
+                    onClick={handleFinalizeSimulation}
+                  >
+                    Finalize simulation claim
+                  </button>
+                )}
               </div>
             </div>
           </div>
