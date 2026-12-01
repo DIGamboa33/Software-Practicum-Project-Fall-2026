@@ -1664,6 +1664,18 @@ instructorRouter.get("/classrooms/:classroomId/assignments", async (request, res
     const encounterByCase = new Map((encounterRows || []).map((e) => [e.case_id, e]));
     const encounterIds = (encounterRows || []).map((e) => e.id);
 
+    const { data: simReviewRows, error: simReviewError } = encounterIds.length
+      ? await learning
+          .from("simulation_reviews")
+          .select("encounter_id, status, points, reviewed_at")
+          .in("encounter_id", encounterIds)
+      : { data: [], error: null };
+    if (simReviewError) throw simReviewError;
+
+    const simReviewByEncounter = new Map(
+      (simReviewRows || []).map((r) => [r.encounter_id, r]),
+    );
+
     const { data: simStepRows, error: simStepError } = encounterIds.length
       ? await learning
           .from("simulation_steps")
@@ -1800,17 +1812,37 @@ instructorRouter.get("/classrooms/:classroomId/assignments", async (request, res
       byCase.set(item.case_id, entry);
     }
     
-    for (const entry of byCase.values()) {
+        for (const entry of byCase.values()) {
       const encounter = encounterByCase.get(entry.caseId);
       if (!encounter) continue;
       const steps = stepsByEncounter.get(encounter.id) || [];
+      const simReview = simReviewByEncounter.get(encounter.id);
+      const possible = possiblePointsByCase.get(entry.caseId) || 0;
+
       entry.simulation = {
         encounterId: encounter.id,
         status: encounter.status,
         stepsTotal: steps.length,
         stepsDone: steps.filter((s) => s.status === "done").length,
         steps,
+        review: simReview
+          ? {
+              status: simReview.status,
+              points: simReview.points === null ? null : Number(simReview.points),
+              reviewedAt: simReview.reviewed_at,
+            }
+          : null,
       };
+
+      // One grade covers the whole team, so every student on it gets that grade.
+      if (simReview && entry.isGraded && possible > 0) {
+        for (const student of entry.students) {
+          student.grade = {
+            earnedPoints: Number(simReview.points ?? 0),
+            possiblePoints: possible,
+          };
+        }
+      }
     }
 
     return response.json({ assignments: [...byCase.values()] });
