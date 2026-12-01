@@ -1634,7 +1634,7 @@ instructorRouter.get("/classrooms/:classroomId/assignments", async (request, res
     const assignmentIds = assignments.map((item) => item.id);
 
     const [casesResult, studentsResult, notesResult] = await Promise.all([
-      learning.from("cases").select("id, title, patient_name").in("id", caseIds),
+      learning.from("cases").select("id, title, patient_name, is_graded").in("id", caseIds),
       admin.from("profiles").select("id, first_name, last_name").in("id", studentIds),
       learning
         .from("notes")
@@ -1652,6 +1652,57 @@ instructorRouter.get("/classrooms/:classroomId/assignments", async (request, res
         `${item.first_name || ""} ${item.last_name || ""}`.trim(),
       ]),
     );
+
+    // Simulation progress comes from the encounter's steps, not from notes.
+    const { data: encounterRows, error: encounterError } = await learning
+      .from("simulation_encounters")
+      .select("id, case_id, status")
+      .eq("classroom_id", access.classroom.id)
+      .in("case_id", caseIds);
+    if (encounterError) throw encounterError;
+
+    const encounterByCase = new Map((encounterRows || []).map((e) => [e.case_id, e]));
+    const encounterIds = (encounterRows || []).map((e) => e.id);
+
+    const { data: simStepRows, error: simStepError } = encounterIds.length
+      ? await learning
+          .from("simulation_steps")
+          .select("encounter_id, step_key, step_order, student_id, status")
+          .in("encounter_id", encounterIds)
+          .order("step_order")
+      : { data: [], error: null };
+    if (simStepError) throw simStepError;
+
+    // Students on later steps may not have an assignment yet, so load their names too.
+    const missingNameIds = [
+      ...new Set(
+        (simStepRows || []).map((s) => s.student_id).filter((id) => id && !namesById.has(id)),
+      ),
+    ];
+    if (missingNameIds.length) {
+      const { data: extraProfiles } = await admin
+        .from("profiles")
+        .select("id, first_name, last_name")
+        .in("id", missingNameIds);
+      for (const item of extraProfiles || []) {
+        namesById.set(item.id, `${item.first_name || ""} ${item.last_name || ""}`.trim());
+      }
+    }
+
+    const labelByStepKey = new Map(SIMULATION_STEPS.map((d) => [d.key, d.label]));
+    const stepsByEncounter = new Map();
+    for (const step of simStepRows || []) {
+      const list = stepsByEncounter.get(step.encounter_id) || [];
+      list.push({
+        stepKey: step.step_key,
+        label: labelByStepKey.get(step.step_key) || step.step_key,
+        studentId: step.student_id,
+        studentName: namesById.get(step.student_id) || "Unassigned",
+        status: step.status,
+      });
+      stepsByEncounter.set(step.encounter_id, list);
+    }
+
     const latestNoteByAssignment = new Map();
     for (const note of notesResult.data || []) {
       if (!latestNoteByAssignment.has(note.assignment_id)) {
@@ -1727,6 +1778,8 @@ instructorRouter.get("/classrooms/:classroomId/assignments", async (request, res
         dueAt: item.due_at,
         createdAt: item.created_at,
         students: [],
+        isGraded: patientCase?.is_graded !== false,
+        simulation: null,
       };
       const note = latestNoteByAssignment.get(item.id);
       const review = latestReviewByAssignment.get(item.id);
@@ -1745,6 +1798,19 @@ instructorRouter.get("/classrooms/:classroomId/assignments", async (request, res
           : null,
       });
       byCase.set(item.case_id, entry);
+    }
+    
+    for (const entry of byCase.values()) {
+      const encounter = encounterByCase.get(entry.caseId);
+      if (!encounter) continue;
+      const steps = stepsByEncounter.get(encounter.id) || [];
+      entry.simulation = {
+        encounterId: encounter.id,
+        status: encounter.status,
+        stepsTotal: steps.length,
+        stepsDone: steps.filter((s) => s.status === "done").length,
+        steps,
+      };
     }
 
     return response.json({ assignments: [...byCase.values()] });
