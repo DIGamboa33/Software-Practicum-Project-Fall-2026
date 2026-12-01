@@ -149,13 +149,14 @@ studentRouter.get("/cases", async (request, response) => {
 
   // role instructions for simulation steps, load instantly 
   const stepByAssignment = new Map();
+  const sharedByEncounter = new Map();
   const assignmentIds = data.map((assignment) => assignment.id);
 
   if (assignmentIds.length) {
     const { data: stepRows, error: stepError } = await supabaseAdmin
       .schema("learning")
       .from("simulation_steps")
-      .select("assignment_id, step_key, instructions")
+      .select("assignment_id, step_key, instructions, encounter_id")
       .in("assignment_id", assignmentIds);
 
     if (stepError) {
@@ -163,13 +164,84 @@ studentRouter.get("/cases", async (request, response) => {
       console.error("Unable to load step instructions:", stepError.message);
     } else {
       const labelByKey = new Map(SIMULATION_STEPS.map((d) => [d.key, d.label]));
+
+      const stepEncounterIds = [
+        ...new Set((stepRows || []).map((r) => r.encounter_id).filter(Boolean)),
+      ];
+      if (stepEncounterIds.length) {
+        const { data: sharedRows } = await supabaseAdmin
+          .schema("learning")
+          .from("simulation_encounters")
+          .select("id, shared_data")
+          .in("id", stepEncounterIds);
+        for (const row of sharedRows || []) {
+          sharedByEncounter.set(row.id, row.shared_data || {});
+        }
+      }
+
       for (const row of stepRows || []) {
         stepByAssignment.set(row.assignment_id, {
           instructions: row.instructions || "",
           label: labelByKey.get(row.step_key) || "",
+          encounterId: row.encounter_id,
         });
       }
     }
+  }
+
+  // Steps assigned to this student that haven't opened yet (shown as locked)
+  let lockedCases = [];
+  const { data: lockedSteps, error: lockedError } = await supabaseAdmin
+    .schema("learning")
+    .from("simulation_steps")
+    .select("id, encounter_id, step_key")
+    .eq("student_id", user.id)
+    .eq("status", "locked")
+    .is("assignment_id", null);
+
+  if (lockedError) {
+    console.error("Unable to load locked steps:", lockedError.message);
+  } else if (lockedSteps?.length) {
+    const encounterIds = [...new Set(lockedSteps.map((s) => s.encounter_id))];
+
+    const { data: encounters } = await supabaseAdmin
+      .schema("learning")
+      .from("simulation_encounters")
+      .select("id, case_id")
+      .in("id", encounterIds)
+      .eq("status", "active");
+
+    const caseIds = [...new Set((encounters || []).map((e) => e.case_id))];
+    const { data: caseRows } = caseIds.length
+      ? await supabaseAdmin
+          .schema("learning")
+          .from("cases")
+          .select("id, title, patient_name, is_graded")
+          .in("id", caseIds)
+      : { data: [] };
+
+    const caseById = new Map((caseRows || []).map((c) => [c.id, c]));
+    const caseByEncounter = new Map(
+      (encounters || []).map((e) => [e.id, caseById.get(e.case_id)]),
+    );
+
+    lockedCases = lockedSteps
+      .filter((s) => caseByEncounter.get(s.encounter_id))
+      .map((s) => {
+        const index = SIMULATION_STEPS.findIndex((d) => d.key === s.step_key);
+        const c = caseByEncounter.get(s.encounter_id);
+        return {
+          id: c.id,
+          locked: true,
+          lock_key: `locked-${s.id}`,
+          title: c.title,
+          patient_name: c.patient_name,
+          is_graded: c.is_graded,
+          step_label: SIMULATION_STEPS[index]?.label || "",
+          waiting_on: index > 0 ? SIMULATION_STEPS[index - 1].label : "",
+          encounter_status: "Locked",
+        };
+      });
   }
 
 try {
@@ -183,6 +255,12 @@ try {
         step_instructions: stepByAssignment.get(assignment.id)?.instructions || "",
         step_label: stepByAssignment.get(assignment.id)?.label || "",
         is_simulation: stepByAssignment.has(assignment.id),
+        display_chief_complaint:
+          sharedByEncounter.get(stepByAssignment.get(assignment.id)?.encounterId)
+            ?.nurse?.chief_complaint ||
+          sharedByEncounter.get(stepByAssignment.get(assignment.id)?.encounterId)
+            ?.front_desk?.reason_for_visit ||
+          "",
       };
 
       // Preserve cases without a linked patient.
@@ -481,7 +559,7 @@ try {
     })
   );
 
-  return response.json(cases);
+  return response.json([...cases, ...lockedCases]);
 } catch (error) {
   console.error("Unable to load patient information:", error.message);
 
