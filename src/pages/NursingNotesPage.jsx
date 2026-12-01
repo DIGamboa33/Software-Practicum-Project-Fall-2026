@@ -280,6 +280,7 @@ export default function NursingNotesPage({
   onNavigate,
   user,
   selectedCaseId,
+  chartVitals = [],
   embedded = false,
 }) {
   const [params] = useSearchParams();
@@ -1170,11 +1171,6 @@ export default function NursingNotesPage({
             {soap && tab === 1 && (
               <div className="panel" style={box}>
                 <h4>Vital Signs and Measurements</h4>
-
-                <p>
-                  <strong>Existing chart results:</strong>{" "}
-                  {shown(patient.results)}
-                </p>
 
                 <div className="detail-form-grid">
                   {VITALS.map(([key, label]) => (
