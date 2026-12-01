@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { createPortal } from "react-dom";
+import { trainingCases } from "../lib/trainingcases";
 import {
   fetchStudentCases,
   fetchStudentPharmacyNotes,
@@ -367,6 +368,8 @@ export default function PharmacyNotesPage({
   const caseId =
     selectedCaseId ?? params.get("id") ?? params.get("caseId");
 
+  const isTraining = String(caseId ?? "").startsWith("training-");
+
   const [patient, setPatient] = useState(null);
   const [notes, setNotes] = useState([]);
   const [draft, setDraft] = useState(null);
@@ -457,6 +460,19 @@ export default function PharmacyNotesPage({
       try {
         if (!caseId) throw new Error("No case selected.");
 
+        if (isTraining) {
+          const found = trainingCases.find(
+            (item) => String(item.id) === String(caseId)
+          );
+
+          if (!found) {
+            throw new Error("Training case not found.");
+          }
+
+          if (active) setPatient(found);
+          return;
+        }
+
         const result = await fetchStudentCases();
         const cases = Array.isArray(result)
           ? result
@@ -484,7 +500,7 @@ export default function PharmacyNotesPage({
     return () => {
       active = false;
     };
-  }, [caseId]);
+  }, [caseId, isTraining]);
 
   useEffect(() => {
     if (!patient?.assignment_id) {
