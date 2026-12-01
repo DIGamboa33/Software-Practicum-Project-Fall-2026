@@ -970,6 +970,13 @@ function InstructorReviewPage() {
     (sim) => simFilter === "All" || simulationStatus(sim) === simFilter,
   );
 
+  const simReadyCount = simulations.filter(
+    (sim) => simulationStatus(sim) === "Ready to review",
+  ).length;
+  const simApprovedCount = simulations.filter(
+    (sim) => simulationStatus(sim) === "Approved",
+  ).length;
+
   const [submissionAttachments, setSubmissionAttachments] = useState({
     attachedVitals: [],
     attachedLabOrders: [],
@@ -1107,13 +1114,13 @@ function InstructorReviewPage() {
       }
     }
 
-    const pendingCount = regularSubmissions.filter(
-      (item) => item.status === "Pending Review"
-    ).length;
+    const pendingCount =
+      regularSubmissions.filter((item) => item.status === "Pending Review").length +
+      simulations.filter((sim) => simulationStatus(sim) === "Ready to review").length;
 
-    const approvedCount = regularSubmissions.filter(
-      (item) => item.status === "Approved"
-    ).length;
+    const approvedCount =
+      regularSubmissions.filter((item) => item.status === "Approved").length +
+      simulations.filter((sim) => simulationStatus(sim) === "Approved").length;
 
     const returnedCount = regularSubmissions.filter(
       (item) => item.status === "Returned"
