@@ -365,7 +365,25 @@ async function loadAssignedCases(id) {
           <h1><Icon name="calendar" size={25} /> Classes & case assignments</h1>
           <p>Review your assigned {user.subrole || "discipline"} classrooms, manage learning teams, and prepare students for scenarios.</p>
         </div>
-        <span className="preview-label">Classrooms are created by administrators</span>
+        <div style={{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "flex-end",
+            gap: 12,
+            marginLeft: "auto",
+          }}>
+          <span className="preview-label">Classrooms are created by administrators</span>
+          {classrooms.length > 0 && (
+            <button
+              className="primary-button"
+              disabled={!classroomDetail?.students?.length}
+              onClick={() => setIsAssignOpen(true)}
+              type="button"
+            >
+              Assign case
+            </button>
+          )}
+        </div>
       </section>
 
       {(error || notice) && (
@@ -407,7 +425,7 @@ async function loadAssignedCases(id) {
             </label>
           </section>
 
-          <section className="classes-layout">
+          <section className="classes-layout" style={{ gridTemplateColumns: "1fr" }}>
             <article className="panel classroom-roster-panel">
               <div className="panel__header">
                 <div><p className="section-label">Roster · {classroom.discipline}</p><h2>Enrolled learners</h2></div>
@@ -437,47 +455,6 @@ async function loadAssignedCases(id) {
                   <Pagination currentPage={rosterPage} itemLabel="enrolled learners" onPageChange={setRosterPage} onPageSizeChange={(size) => { setRosterPerPage(size); setRosterPage(1); }} pageSize={rosterPerPage} totalItems={classroomDetail.students.length} />
                 </>
               ) : <p className="directory-loading">No learners have been enrolled yet.</p>}
-            </article>
-            <article className="panel assignment-builder">
-              <p className="section-label">Case assignments</p>
-              <h2>Ready for scenario assignments</h2>
-              <p className="assignment-builder__copy">Create a case for this classroom, choose a note type, and assign it to your students.</p>
-              <button
-                className="primary-button"
-                disabled={!classroomDetail.students.length}
-                onClick={() => setIsAssignOpen(true)}
-                type="button">
-                Assign case
-              </button>
-              <div className="assignment-builder__recent">
-                <div className="assignment-builder__recent-heading">
-                  <span>Recent scenarios</span>
-                  <small>{assignedCases.length} total</small>
-                </div>
-                {assignedCases.length ? (
-                  <div className="assignment-builder__recent-table">
-                    <table>
-                      <thead>
-                        <tr><th>Scenario</th><th>Learners</th><th>Progress</th></tr>
-                      </thead>
-                      <tbody>
-                        {assignedCases.slice(0, 3).map((item) => {
-                          const submitted = item.students.filter((student) => ["Pending Review", "Approved", "Returned"].includes(student.noteStatus)).length;
-                          return (
-                            <tr key={item.caseId}>
-                              <td><strong>{item.title}</strong><small>{item.patientName}</small></td>
-                              <td>{item.students.length}</td>
-                              <td>{submitted} / {item.students.length}</td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : (
-                  <p className="assignment-builder__recent-empty">Assigned scenarios will appear here.</p>
-                )}
-              </div>
             </article>
           </section>
 
